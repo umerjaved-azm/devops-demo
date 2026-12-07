@@ -22,6 +22,11 @@ on:
   pull_request:
     branches: [main, develop]        # in branches ki taraf PR khulne/update hone par
   workflow_dispatch:                 # GitHub par "Run workflow" button se, haath se
+    inputs:
+      simulate_deploy_failure:       # test only: checkbox in the "Run workflow" form
+        description: "Test only: make the deploy job fail before it changes anything"
+        type: boolean
+        default: false
 
 # Variables jo saari jobs istemal karti hain
 env:
@@ -221,6 +226,12 @@ jobs:
       run:
         working-directory: /workspaces/devops-demo   # Codespace mein project ka folder
     steps:
+      - name: Simulated failure (manual test only)
+        if: inputs.simulate_deploy_failure   # only when ticked in "Run workflow"; empty on push
+        run: |                       # fail BEFORE git reset / compose: the running app is untouched
+          echo "Simulated deploy failure (manual test). Nothing in the Codespace was changed."
+          exit 1
+
       - name: Check that .env exists
         run: |                       # .env na ho to app chal nahi sakti, saaf error do
           if [ ! -f .env ]; then
@@ -262,6 +273,71 @@ jobs:
 
       - name: Show containers
         run: docker compose ps       # teeno services ka status
+
+  # -------------------------------------------------------------------------
+  # deploy-watchdog: alert Slack if the deploy job gets no runner.
+  # A stopped self-hosted runner does not fail the deploy job: it waits in the
+  # queue for up to 24 hours, so notify-slack would stay silent all that time.
+  # This job checks the deploy job's status and alerts after WAIT_MINUTES.
+  # -------------------------------------------------------------------------
+  deploy-watchdog:
+    name: Deploy runner watchdog
+    needs: build                     # starts together with deploy-codespace
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest           # GitHub runner: works even when the Codespace is down
+    timeout-minutes: 10
+    permissions:
+      actions: read                  # read this run's job list (GITHUB_TOKEN, no extra secret)
+    steps:
+      - name: Alert Slack if the deploy job is stuck in the queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}   # from GitHub Secrets only
+          WAIT_MINUTES: 5
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          ACTOR: ${{ github.actor }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # Check every 20 seconds whether "Deploy to Codespace" has left the queue
+          status=""
+          for i in $(seq 1 $((WAIT_MINUTES * 3))); do
+            status=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" \
+              --jq '.jobs[] | select(.name == "Deploy to Codespace") | .status')
+            echo "Deploy job status: ${status:-not created yet}"
+            # queued = waiting for a runner. Anything else: a runner took it,
+            # it waits for an approval, or it has already finished.
+            if [ -n "$status" ] && [ "$status" != "queued" ]; then
+              echo "The deploy job is not stuck. No alert needed."
+              exit 0
+            fi
+            sleep 20
+          done
+
+          if [ "$status" != "queued" ]; then
+            echo "::warning::Could not find the deploy job, no alert sent."
+            exit 0
+          fi
+
+          echo "::warning::The deploy job has waited $WAIT_MINUTES minutes for a runner."
+          if [ -z "$SLACK_WEBHOOK_URL" ]; then
+            echo "::warning::SLACK_WEBHOOK_URL secret is not set, no Slack message sent."
+            exit 0
+          fi
+
+          payload=$(jq -n \
+            --arg repo "$REPO" --arg sha "${SHA:0:7}" --arg actor "$ACTOR" \
+            --arg min "$WAIT_MINUTES" --arg url "$RUN_URL" '
+            { attachments: [ {
+                color: "#e01e5a",
+                title: ":rotating_light: Deploy stuck: no runner",
+                text: ("*\($repo)* `main` @ `\($sha)` by \($actor)\nThe deploy job has waited \($min) minutes for the self-hosted runner. Is the Codespace runner stopped?\nStart it in the Codespace: `cd ~/actions-runner && nohup ./run.sh > runner.log 2>&1 &`\nThe deploy continues once the runner is back (GitHub cancels it after 24 hours).\n\n<\($url)|View the run>")
+            } ] }')
+
+          curl -sS -f -X POST -H 'Content-Type: application/json' --data "$payload" "$SLACK_WEBHOOK_URL"
+          echo "Slack alert sent: deploy stuck"
 
   # -------------------------------------------------------------------------
   # notify-slack: post the deploy result to Slack.
