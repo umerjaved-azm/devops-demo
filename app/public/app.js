@@ -1,7 +1,7 @@
-// Chhoti React app, do pages ke saath:
-//   "/"         -> message bhejne ka form
-//   "/messages" -> saare messages ki list (MySQL se)
-// React aur htm CDN se aate hain, is liye JSX ya build step ki zaroorat nahi.
+// Small React app with two pages:
+//   "/"         -> form for sending a message
+//   "/messages" -> list of all messages (from MySQL)
+// React and htm come from a CDN, so no JSX or build step is needed.
 
 import React, { useEffect, useState } from 'https://esm.sh/react@18.3.1';
 import { createRoot } from 'https://esm.sh/react-dom@18.3.1/client';
@@ -18,7 +18,7 @@ function Nav({ path }) {
   const link = (to, text) => html`
     <a href=${to} className=${path === to ? 'active' : ''}
        onClick=${(e) => { e.preventDefault(); navigate(to); }}>${text}</a>`;
-  return html`<nav><strong>Docker Demo</strong>${link('/', 'Message bhejein')}${link('/messages', 'Saare messages')}</nav>`;
+  return html`<nav><strong>Docker Demo</strong>${link('/', 'Send a message')}${link('/messages', 'All messages')}</nav>`;
 }
 
 function SendPage() {
@@ -39,12 +39,12 @@ function SendPage() {
         body: JSON.stringify(form),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Kuch ghalat ho gaya');
+      if (!res.ok) throw new Error(data.error || 'Something went wrong');
       setStatus({
         ok: true,
         text: data.emailSent
-          ? 'Message MySQL mein save ho gaya aur email Mailpit mein pohanch gayi.'
-          : 'Message save ho gaya, lekin email nahi gayi.',
+          ? 'Message saved in MySQL and the email arrived in Mailpit.'
+          : 'Message saved, but the email was not sent.',
       });
       setForm({ name: '', email: '', message: '' });
     } catch (err) {
@@ -56,15 +56,15 @@ function SendPage() {
 
   return html`
     <div className="card">
-      <h2>Message bhejein</h2>
+      <h2>Send a message</h2>
       <form onSubmit=${submit}>
-        <label>Naam</label>
+        <label>Name</label>
         <input value=${form.name} onChange=${update('name')} required />
         <label>Email</label>
         <input type="email" value=${form.email} onChange=${update('email')} required />
         <label>Message</label>
         <textarea value=${form.message} onChange=${update('message')} required />
-        <button disabled=${busy}>${busy ? 'Bhej rahe hain...' : 'Bhejein'}</button>
+        <button disabled=${busy}>${busy ? 'Sending...' : 'Send'}</button>
       </form>
       ${status && html`<div className=${'note' + (status.ok ? '' : ' error')}>${status.text}</div>`}
     </div>`;
@@ -83,10 +83,10 @@ function MessagesPage() {
 
   return html`
     <div className="card">
-      <h2>Saare messages</h2>
+      <h2>All messages</h2>
       ${error && html`<div className="note error">${error}</div>`}
-      ${!messages && !error && html`<p>Load ho raha hai...</p>`}
-      ${messages && messages.length === 0 && html`<p>Abhi koi message nahi.</p>`}
+      ${!messages && !error && html`<p>Loading...</p>`}
+      ${messages && messages.length === 0 && html`<p>No messages yet.</p>`}
       ${messages && messages.map((m) => html`
         <div className="msg" key=${m.id}>
           <strong>${m.name}</strong> <span className="meta">${m.email}</span>

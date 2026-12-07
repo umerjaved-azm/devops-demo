@@ -11,7 +11,7 @@ A small app with two pages:
 | --- | --- | --- | --- |
 | `app` | `<DOCKERHUB_USER>/docker-demo-app` | **Built** from `app/Dockerfile` | `3000:3000` |
 | `mysql` | `mysql:8.4` | **Pulled** from Docker Hub | `127.0.0.1:3307:3306` |
-| `mailpit` | `axllent/mailpit` | **Pulled** from Docker Hub | `8025:8025` (web page) |
+| `mailpit` | `axllent/mailpit` | **Pulled** from Docker Hub | `8050:8025` (web page) |
 
 ## Folder structure
 
@@ -71,7 +71,7 @@ cd ..
 ```bash
 docker compose up -d --build
 docker compose ps                 # all three "running", mysql "healthy"
-docker compose logs -f app        # "App chal rahi hai: port 3000" (Ctrl+C to exit)
+docker compose logs -f app        # "App running on port 3000" (Ctrl+C to exit)
 ```
 
 ### Step 4: End-to-end check
@@ -79,7 +79,7 @@ docker compose logs -f app        # "App chal rahi hai: port 3000" (Ctrl+C to ex
 1. `http://localhost:3000/health` → `{"status":"ok","database":"connected"}`
 2. `http://localhost:3000` → fill in the form and submit → green success message
 3. `http://localhost:3000/messages` → your message appears in the list
-4. `http://localhost:8025` → your email in Mailpit
+4. `http://localhost:8050` → your email in Mailpit
 5. (Optional) HeidiSQL/DBeaver: host `127.0.0.1`, port `3307`, user/password from `.env` → `messages` table
 
 **Volume test:** run `docker compose down`, then `docker compose up -d` → the messages are still there (the data lives in the `mysql-data` volume). `docker compose down -v` deletes everything.
@@ -114,6 +114,6 @@ docker pull <DOCKERHUB_USER>/docker-demo-app:1.0.0
 
 ## Common issues
 
-- **"port is already allocated"**: something else is using 3000, 3307 or 8025. In `docker-compose.yaml`, change the host-side (left) number, e.g. `"3001:3000"`.
+- **"port is already allocated"**: something else is using 3000, 3307 or 8050. In `docker-compose.yaml`, change the host-side (left) number, e.g. `"3001:3000"`.
 - **Changed `.env` but the MySQL password didn't change**: the MySQL user and password are only created the first time (on an empty volume). Run `docker compose down -v` and start again (this deletes the data).
 - **Page opens but is blank**: React is loaded from a CDN (esm.sh), so the browser needs internet access.

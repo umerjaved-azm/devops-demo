@@ -1,10 +1,12 @@
 {
   "name": "docker-demo-app",
   "version": "1.0.0",
-  "description": "Chhoti Node + React app: MySQL mein messages save karti hai aur Mailpit par email bhejti hai",
+  "description": "Small Node + React app: saves messages in MySQL and sends an email via Mailpit",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "check": "node --check server.js",
+    "test": "node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results.xml \"test/**/*.test.js\""
   },
   "dependencies": {
     "express": "^4.21.2",

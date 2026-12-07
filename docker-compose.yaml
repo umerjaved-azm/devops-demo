@@ -1,6 +1,6 @@
 services:
 
-  # 1. Database: Docker Hub se DOWNLOAD hone wali image
+  # 1. Database: an image DOWNLOADED from Docker Hub
   mysql:
     image: mysql:8.4
     environment:
@@ -9,31 +9,31 @@ services:
       MYSQL_USER: ${DB_USER}
       MYSQL_PASSWORD: ${DB_PASSWORD}
     volumes:
-      - mysql-data:/var/lib/mysql                              # named volume: data mehfooz
-      - ./mysql/init.sql:/docker-entrypoint-initdb.d/init.sql  # bind mount: pehli dafa table banao
+      - mysql-data:/var/lib/mysql                              # named volume: data is kept
+      - ./mysql/init.sql:/docker-entrypoint-initdb.d/init.sql  # bind mount: create the table on first start
     ports:
-      - "127.0.0.1:3307:3306"   # sirf apne computer se (HeidiSQL/DBeaver ke liye)
+      - "127.0.0.1:3307:3306"   # only from your own computer (for HeidiSQL/DBeaver)
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}"]
       interval: 5s
       timeout: 5s
       retries: 20
 
-  # 2. Mailpit: test emails pakarne wala, yeh bhi DOWNLOAD hone wali image
+  # 2. Mailpit: catches test emails, also an image DOWNLOADED from Docker Hub
   mailpit:
     image: axllent/mailpit:latest
     ports:
-      - "8050:8025"   # Mailpit ka web page (emails dekhne ke liye)
-      # 1025 (SMTP) bahar nahi khola: sirf app container network par istemal karta hai
+      - "8050:8025"   # Mailpit web page (to view emails)
+      # 1025 (SMTP) is not exposed: only the app container uses it on the network
 
-  # 3. Hamari app: Dockerfile se BUILD hone wali image
+  # 3. Our app: an image BUILT from the Dockerfile
   app:
     build: ./app
     image: ${DOCKERHUB_USER}/docker-demo-app:${APP_VERSION}
     environment:
       PORT: 3000
-      DB_HOST: mysql        # service ka naam = network par address
-      DB_PORT: 3306         # andar wala port, 3307 nahi
+      DB_HOST: mysql        # service name = address on the network
+      DB_PORT: 3306         # the internal port, not 3307
       DB_NAME: ${DB_NAME}
       DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}
@@ -44,7 +44,7 @@ services:
       - "3000:3000"
     depends_on:
       mysql:
-        condition: service_healthy   # pehle MySQL tayyar ho, phir app
+        condition: service_healthy   # MySQL must be ready first, then the app
       mailpit:
         condition: service_started
 

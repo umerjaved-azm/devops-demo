@@ -1,5 +1,5 @@
--- Yeh file sirf pehli dafa chalti hai, jab mysql-data volume khaali ho.
--- MySQL image /docker-entrypoint-initdb.d/ folder ki .sql files khud chalati hai.
+-- This file runs only the first time, when the mysql-data volume is empty.
+-- The MySQL image automatically runs the .sql files in /docker-entrypoint-initdb.d/.
 
 CREATE TABLE IF NOT EXISTS messages (
   id INT AUTO_INCREMENT PRIMARY KEY,
@@ -10,4 +10,4 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 
 INSERT INTO messages (name, email, message)
-VALUES ('Docker Demo', 'demo@example.com', 'Pehla message: database init.sql se bana.');
+VALUES ('Docker Demo', 'demo@example.com', 'First message: created by database init.sql.');

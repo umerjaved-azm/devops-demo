@@ -1,0 +1,199 @@
+# CI/CD pipeline: check + test + build on every push and PR, and on main/develop
+# push the image to Docker Hub ("staging").
+#
+# Job order:
+#
+#   check ──┐
+#           ├──> build ──> deploy-staging   (deploy only on push or manual run)
+#   test  ──┘
+#
+# check and test run in PARALLEL. build waits for both (needs),
+# and deploy waits for build.
+
+name: CI/CD
+
+# ---------------------------------------------------------------------------
+# 1. EVENTS / TRIGGERS: when should this workflow run?
+# ---------------------------------------------------------------------------
+on:
+  push:
+    branches: [main, develop]        # only on pushes to these branches
+  pull_request:
+    branches: [main, develop]        # when a PR to these branches is opened/updated
+  workflow_dispatch:                 # manually, with the "Run workflow" button on GitHub
+
+# Variables used by all jobs
+env:
+  NODE_VERSION: 24
+  IMAGE_NAME: docker-demo-app
+
+jobs:
+
+  # -------------------------------------------------------------------------
+  # JOB 1: check (quick code check)
+  # -------------------------------------------------------------------------
+  check:
+    name: Code check
+    runs-on: ubuntu-latest           # RUNNER: a GitHub-hosted Ubuntu machine
+                                     # (with your own server: runs-on: self-hosted)
+    defaults:
+      run:
+        working-directory: app       # all "run" commands run in the app/ folder
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v6    # MARKETPLACE ACTION: brings the repo code onto the runner
+
+      - name: Set up Node (with npm cache)
+        uses: actions/setup-node@v6  # MARKETPLACE ACTION
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm                 # CACHING: npm packages come from the cache next time
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install packages
+        run: npm ci                  # OUR OWN SHELL COMMAND
+
+      - name: Syntax check
+        run: npm run check
+
+  # -------------------------------------------------------------------------
+  # JOB 2: test (integration tests with a real MySQL and Mailpit)
+  # -------------------------------------------------------------------------
+  test:
+    name: Integration tests
+    runs-on: ubuntu-latest
+
+    # SERVICE CONTAINERS: GitHub starts the MySQL and Mailpit containers for
+    # this job, and removes them when the job finishes.
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: demo
+          MYSQL_USER: demo
+          MYSQL_PASSWORD: demo
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -uroot -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+      mailpit:
+        image: axllent/mailpit:latest
+        ports:
+          - 1025:1025                # SMTP
+          - 8025:8025                # web page + API
+
+    # The app reaches MySQL and Mailpit with these settings.
+    # These are dummy test passwords only, not real secrets.
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_NAME: demo
+      DB_USER: demo
+      DB_PASSWORD: demo
+      SMTP_HOST: 127.0.0.1
+      SMTP_PORT: 1025
+      APP_URL: http://localhost:3000
+      MAILPIT_URL: http://localhost:8025
+
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - run: npm ci
+
+      - name: Create the database table (init.sql)
+        run: mysql -h 127.0.0.1 -P 3306 -u demo -pdemo demo < ../mysql/init.sql
+
+      - name: Start the app in the background
+        run: |
+          node server.js > app.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:3000/health && exit 0
+            sleep 1
+          done
+          echo "App did not start:"; cat app.log; exit 1
+
+      - name: Run tests
+        run: npm test
+
+      - name: App logs (helpful when something fails)
+        if: always()                 # run even if the tests fail
+        run: cat app.log
+
+      # ARTIFACT: test report, downloadable from the run page
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: test-results
+          path: app/test-results.xml
+
+  # -------------------------------------------------------------------------
+  # JOB 3: build (does the Docker image build?). Runs AFTER check + test.
+  # -------------------------------------------------------------------------
+  build:
+    name: Docker image build
+    needs: [check, test]             # SEQUENCE: run only if both passed
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build image (no push)
+        uses: docker/build-push-action@v7
+        with:
+          context: ./app
+          push: false
+          tags: ${{ env.IMAGE_NAME }}:${{ github.sha }}
+          cache-from: type=gha       # CACHING: Docker layers from the GitHub cache
+          cache-to: type=gha,mode=max
+
+  # -------------------------------------------------------------------------
+  # JOB 4: deploy-staging (CD). Only on push or manual run, NOT on PRs.
+  # -------------------------------------------------------------------------
+  deploy-staging:
+    name: Deploy to staging (Docker Hub)
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+
+    # ENVIRONMENT: GitHub Settings > Environments > "staging".
+    # Has its own secrets/variables and, optionally, "required reviewers" (approval).
+    environment: staging
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: docker/setup-buildx-action@v4
+
+      # SECRETS and VARIABLES: passwords never go in a file; they live safely in GitHub.
+      - name: Docker Hub login
+        uses: docker/login-action@v4
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build + push image
+        uses: docker/build-push-action@v7
+        with:
+          context: ./app
+          push: true
+          tags: |
+            ${{ vars.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:staging
+            ${{ vars.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+          cache-from: type=gha       # the build job's layers are reused here
+          cache-to: type=gha,mode=max

@@ -1,23 +1,23 @@
-# 1. Base image: Node 24 (LTS), "alpine" = chhota Linux, image halki rehti hai
+# 1. Base image: Node 24 (LTS), "alpine" = a small Linux, keeps the image light
 FROM node:24-alpine
 
-# 2. Container ke andar kaam karne ka folder (cd /app)
+# 2. Working folder inside the container (cd /app)
 WORKDIR /app
 
-# 3. Pehle sirf package files copy (yeh kam badalti hain -> cache ka faida)
+# 3. Copy only the package files first (they change rarely -> better caching)
 COPY package.json package-lock.json ./
 
-# 4. Sirf production packages install (lock file ke mutabiq, bilkul same versions)
+# 4. Install production packages only (exactly the versions in the lock file)
 RUN npm ci --omit=dev
 
-# 5. Ab app ka baqi code copy (yeh zyada badalta hai, is liye neeche)
+# 5. Now copy the rest of the app code (it changes often, so it comes later)
 COPY . .
 
-# 6. Root ke bajaye node image ka bana hua aam user (security)
+# 6. Run as the regular user provided by the node image instead of root (security)
 USER node
 
-# 7. Ittila: app andar port 3000 par chalti hai (port -p se khulta hai)
+# 7. Documentation: the app listens on port 3000 inside (opened with -p)
 EXPOSE 3000
 
-# 8. Container start hone par yeh chale
+# 8. Run this when the container starts
 CMD ["node", "server.js"]

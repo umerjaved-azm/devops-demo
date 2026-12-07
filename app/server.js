@@ -1,33 +1,33 @@
-// Chhota Express server:
-//  - public/ folder se React pages serve karta hai
-//  - /api/messages par MySQL mein messages save aur list karta hai
-//  - har naye message par Mailpit (SMTP) ke zariye email bhejta hai
-//  - /health par check karta hai ke app aur database theek hain
+// Small Express server:
+//  - serves the React pages from the public/ folder
+//  - saves and lists messages in MySQL at /api/messages
+//  - sends an email through Mailpit (SMTP) for every new message
+//  - /health checks that the app and the database are OK
 
 const express = require('express');
 const path = require('path');
 const mysql = require('mysql2/promise');
 const nodemailer = require('nodemailer');
 
-// Saari settings environment variables se aati hain (compose ki .env file).
-// Code mein koi password nahi likha.
+// All settings come from environment variables (compose's .env file).
+// No passwords are written in the code.
 const PORT = Number(process.env.PORT || 3000);
 
 const pool = mysql.createPool({
-  host: process.env.DB_HOST || 'localhost', // compose mein: "mysql" (service ka naam)
+  host: process.env.DB_HOST || 'localhost', // in compose: "mysql" (the service name)
   port: Number(process.env.DB_PORT || 3306),
   user: process.env.DB_USER,
   password: process.env.DB_PASSWORD,
   database: process.env.DB_NAME,
-  // MySQL 8 ka default login (caching_sha2_password) bina TLS ke server ki public key maangta hai.
-  // Yeh sirf hamare private Docker network ke andar ho raha hai, is liye local/demo ke liye ijazat de rahe hain.
+  // MySQL 8's default login (caching_sha2_password) asks for the server's public key when TLS is not used.
+  // This only happens inside our private Docker network, so we allow it for local/demo use.
   allowPublicKeyRetrieval: process.env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL !== 'false',
   waitForConnections: true,
   connectionLimit: 5,
 });
 
 const mailer = nodemailer.createTransport({
-  host: process.env.SMTP_HOST || 'localhost', // compose mein: "mailpit"
+  host: process.env.SMTP_HOST || 'localhost', // in compose: "mailpit"
   port: Number(process.env.SMTP_PORT || 1025),
   secure: false,
 });
@@ -36,7 +36,7 @@ const app = express();
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Health check: app aur database dono zinda hain ya nahi
+// Health check: are the app and the database both alive?
 app.get('/health', async (req, res) => {
   try {
     await pool.query('SELECT 1');
@@ -46,7 +46,7 @@ app.get('/health', async (req, res) => {
   }
 });
 
-// Saare messages (naye pehle)
+// All messages (newest first)
 app.get('/api/messages', async (req, res) => {
   try {
     const [rows] = await pool.query(
@@ -58,11 +58,11 @@ app.get('/api/messages', async (req, res) => {
   }
 });
 
-// Naya message: MySQL mein save + Mailpit par email
+// New message: save in MySQL + email via Mailpit
 app.post('/api/messages', async (req, res) => {
   const { name, email, message } = req.body || {};
   if (!name || !email || !message) {
-    return res.status(400).json({ error: 'name, email aur message teeno zaroori hain' });
+    return res.status(400).json({ error: 'name, email and message are all required' });
   }
 
   try {
@@ -76,13 +76,13 @@ app.post('/api/messages', async (req, res) => {
       await mailer.sendMail({
         from: process.env.MAIL_FROM || 'demo@example.com',
         to: email,
-        subject: `Shukriya ${name}, aap ka message mil gaya`,
-        text: `Aap ka message:\n\n${message}`,
+        subject: `Thank you ${name}, we received your message`,
+        text: `Your message:\n\n${message}`,
       });
     } catch (mailErr) {
-      // Email fail ho to bhi message save rehta hai
+      // The message stays saved even if the email fails
       emailSent = false;
-      console.error('Email nahi gayi:', mailErr.message);
+      console.error('Email was not sent:', mailErr.message);
     }
 
     res.status(201).json({ id: result.insertId, emailSent });
@@ -91,11 +91,11 @@ app.post('/api/messages', async (req, res) => {
   }
 });
 
-// React ke dono pages ek hi index.html se chalte hain
+// Both React pages are served from the same index.html
 app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`App chal rahi hai: port ${PORT}`);
+  console.log(`App running on port ${PORT}`);
 });
