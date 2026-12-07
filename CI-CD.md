@@ -4,14 +4,14 @@ Pipeline file: [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml)
 
 ```text
 check ──┐
-        ├──> build ──> deploy-staging
+        ├──> build ──> deploy-codespace
 test  ──┘
 ```
 
 - **check:** quick code check (syntax)
 - **test:** 5 integration tests against a real MySQL + Mailpit
 - **build:** checks that the Docker image builds (no push)
-- **deploy-staging:** pushes the image to Docker Hub with the `:staging` tag (only on push / manual run)
+- **deploy-codespace:** deploys the app to the GitHub Codespace (only on push to `main` or a manual run on `main`). No Docker Hub or other image registry is used.
 
 ---
 
@@ -65,6 +65,7 @@ on:
 - `runs-on: ubuntu-latest` = **GitHub-hosted** runner: a clean Ubuntu machine from GitHub, new for every job, discarded afterwards.
 - Other OSes: `windows-latest`, `macos-latest`, or a pinned version such as `ubuntu-24.04`.
 - **Self-hosted** runner: connect your own server to GitHub (`runs-on: self-hosted`). When: deploying inside a company network, special hardware, or to reduce cost.
+- This project uses **both**: `check`, `test` and `build` run on `ubuntu-latest`; `deploy-codespace` runs on a self-hosted runner inside the Codespace (`runs-on: [self-hosted, codespace]`).
 
 ## 6. Marketplace actions vs your own shell commands
 
@@ -73,26 +74,26 @@ on:
 | Marketplace action (`uses:`) | `actions/checkout@v6` | Bring the repo code onto the runner |
 | | `actions/setup-node@v6` | Install Node + npm cache |
 | | `actions/upload-artifact@v6` | Save files with the run |
-| | `docker/login-action@v4` | Docker Hub login |
-| | `docker/build-push-action@v7` | Build/push the image |
-| Your own command (`run:`) | `npm ci`, `npm test`, `mysql ...` | What you would run in a terminal |
+| | `docker/build-push-action@v7` | Build the image |
+| Your own command (`run:`) | `npm ci`, `npm test`, `git reset`, `docker compose up` | What you would run in a terminal |
 
 `@v6` = the action's **major version**. Pinning it means a new version of the action can't suddenly break your pipeline.
 
 ## 7. Secrets and variables
 
-- **Secret** (`secrets.DOCKERHUB_TOKEN`): confidential, shown as `***` in logs, and nobody can view it after it is set.
-- **Variable** (`vars.DOCKERHUB_USERNAME`): a non-confidential setting, visible in plain text.
+- **Secret** (`secrets.NAME`): confidential, shown as `***` in logs, and nobody can view it after it is set.
+- **Variable** (`vars.NAME`): a non-confidential setting, visible in plain text.
 - Passwords are **never** written in the YAML file. The `demo/demo` passwords in the `test` job are only for CI's dummy database.
+- This pipeline needs **no secrets**: the deploy job runs inside the Codespace, and the real passwords stay in the Codespace's `.env` file (never committed).
 
 ## 8. Environments (`staging`)
 
 ```yaml
-deploy-staging:
+deploy-codespace:
   environment: staging
 ```
 
-- An environment has **its own secrets/variables** (staging's Docker Hub token is separate from production's).
+- An environment can have **its own secrets/variables** (e.g. staging and production use different ones). Here it is used only for the optional approval and the deploy history.
 - **Required reviewers:** someone's **approval** is required before deploying. The run pauses at "Waiting for review" and continues once a reviewer clicks **Approve**. (Free on public repos. On private repos this feature may require a paid GitHub plan.)
 - The repo's **Environments** page shows the history of every deploy.
 
@@ -103,7 +104,7 @@ In the `test` job, `mysql:8.4` and `axllent/mailpit` are listed under `services:
 ## 10. Caching and artifacts
 
 - **npm cache:** `cache: npm` in `setup-node`. The first run downloads the packages, later runs use the cache. Look for "Cache restored" in the log.
-- **Docker layer cache:** `cache-from/cache-to: type=gha`. The `build` job's layers are reused in `deploy-staging`. It's the same layer cache, just stored on GitHub.
+- **Docker layer cache:** `cache-from/cache-to: type=gha`. Later `build` runs reuse the layers. It's the same layer cache, just stored on GitHub.
 - **Artifact:** `test-results.xml` (JUnit report). Download it from **Artifacts** at the bottom of the run page. It is uploaded even when tests fail (`if: always()`).
 
 **Cache vs artifact:** cache = **speed** between runs (you don't download it). Artifact = the run's **output**, for people to download.
@@ -118,12 +119,13 @@ In the `test` job, `mysql:8.4` and `axllent/mailpit` are listed under `services:
 
 ## One-time setup (on GitHub)
 
-1. Push the code (with the workflow file). The first run starts automatically. `deploy-staging` will fail without the secret; that's expected.
-2. **Docker Hub token:** hub.docker.com > Account settings > Personal access tokens > **Generate** (Read & Write). Copy the token.
-3. **Environment:** repo > Settings > Environments > **New environment** > name it `staging`.
-   - **Environment secrets** > `DOCKERHUB_TOKEN` = the token
-   - **Environment variables** > `DOCKERHUB_USERNAME` = your Docker Hub username
-   - (Optional) **Required reviewers** > yourself
+1. **Codespace:** open a Codespace on the repo. The project is in `/workspaces/devops-demo`. Create `.env` there (`cp .env.example .env`) and set the passwords. Never commit it.
+2. **Self-hosted runner in the Codespace:** repo > Settings > Actions > Runners > **New self-hosted runner** > Linux, x64. Run the commands GitHub shows in the Codespace terminal. When `./config.sh` asks for labels, enter `codespace`. Start it in the background:
+   ```bash
+   nohup ./run.sh > runner.log 2>&1 &
+   ```
+   The runner must show as **Idle** on the Runners page. After every Codespace restart, start it again with the same command.
+3. **Environment:** repo > Settings > Environments > **New environment** > name it `staging`. (Optional) **Required reviewers** > yourself.
 4. Create the `develop` branch:
    ```bash
    git checkout -b develop
@@ -143,8 +145,8 @@ In the `test` job, `mysql:8.4` and `axllent/mailpit` are listed under `services:
    git commit -am "Update README"
    git push -u origin feature/demo-change
    ```
-   Open a PR to `develop` on GitHub → `check` and `test` run in parallel, then `build`. `deploy-staging` does **not** run (it's a PR).
+   Open a PR to `develop` on GitHub → `check` and `test` run in parallel, then `build`. `deploy-codespace` does **not** run (it's a PR).
 2. **Show a failure:** in `app/test/api.test.js` change `assert.strictEqual(res.status, 400)` to `401`, push → `test` is red, `build` is skipped, the PR's merge button is blocked (if the required check is set). Open the log and show the error. Change it back to `400`, push → green.
-3. **Merge → CD:** merge the PR → push event on `develop` → all four jobs → `deploy-staging` (click Approve if approval is set) → `:staging` tag on Docker Hub.
+3. **Merge → CD:** merge the PR into `develop` → the pipeline runs, but no deploy (only `main` deploys). Then open a PR from `develop` to `main` and merge it → push event on `main` → all four jobs → `deploy-codespace` (click Approve if approval is set) → refresh the Codespace URL and the change is live.
 4. **Artifacts and cache:** download `test-results` from the run page. Show the cache restore in the "Set up Node" step's log.
-5. **Manual run:** Actions > CI/CD > Run workflow.
+5. **Manual run:** Actions > CI/CD > Run workflow > branch `main` (a manual run deploys only from `main`).

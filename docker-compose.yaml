@@ -29,7 +29,7 @@ services:
   # 3. Our app: an image BUILT from the Dockerfile
   app:
     build: ./app
-    image: ${DOCKERHUB_USER}/docker-demo-app:${APP_VERSION}
+    image: docker-demo-app:local   # local image name, no Docker Hub username needed
     environment:
       PORT: 3000
       DB_HOST: mysql        # service name = address on the network

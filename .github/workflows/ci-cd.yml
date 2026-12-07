@@ -1,28 +1,29 @@
-# CI/CD pipeline: check + test + build on every push and PR, and on main/develop
-# push the image to Docker Hub ("staging").
+# CI/CD pipeline: har push aur PR par check + test + build.
+# main par push (ya manual run) hone par app khud GitHub Codespace par deploy hoti hai.
+# Koi Docker Hub / image registry istemal nahi hoti.
 #
-# Job order:
+# Jobs ki tarteeb:
 #
 #   check ──┐
-#           ├──> build ──> deploy-staging   (deploy only on push or manual run)
+#           ├──> build ──> deploy-codespace   (sirf main par push ya manual run)
 #   test  ──┘
 #
-# check and test run in PARALLEL. build waits for both (needs),
-# and deploy waits for build.
+# check aur test PARALLEL chalte hain. build dono ka intezar karta hai (needs),
+# aur deploy build ka.
 
 name: CI/CD
 
 # ---------------------------------------------------------------------------
-# 1. EVENTS / TRIGGERS: when should this workflow run?
+# EVENTS / TRIGGERS: workflow kab chale?
 # ---------------------------------------------------------------------------
 on:
   push:
-    branches: [main, develop]        # only on pushes to these branches
+    branches: [main, develop]        # in branches par push hone par
   pull_request:
-    branches: [main, develop]        # when a PR to these branches is opened/updated
-  workflow_dispatch:                 # manually, with the "Run workflow" button on GitHub
+    branches: [main, develop]        # in branches ki taraf PR khulne/update hone par
+  workflow_dispatch:                 # GitHub par "Run workflow" button se, haath se
 
-# Variables used by all jobs
+# Variables jo saari jobs istemal karti hain
 env:
   NODE_VERSION: 24
   IMAGE_NAME: docker-demo-app
@@ -30,41 +31,40 @@ env:
 jobs:
 
   # -------------------------------------------------------------------------
-  # JOB 1: check (quick code check)
+  # JOB 1: check. Code ki tez jaanch (syntax).
   # -------------------------------------------------------------------------
   check:
     name: Code check
-    runs-on: ubuntu-latest           # RUNNER: a GitHub-hosted Ubuntu machine
-                                     # (with your own server: runs-on: self-hosted)
+    runs-on: ubuntu-latest           # RUNNER: GitHub ka diya hua Ubuntu computer
     defaults:
       run:
-        working-directory: app       # all "run" commands run in the app/ folder
+        working-directory: app       # saari "run" commands app/ folder mein
     steps:
       - name: Check out code
-        uses: actions/checkout@v6    # MARKETPLACE ACTION: brings the repo code onto the runner
+        uses: actions/checkout@v6    # MARKETPLACE ACTION: repo ka code runner par laata hai
 
       - name: Set up Node (with npm cache)
-        uses: actions/setup-node@v6  # MARKETPLACE ACTION
+        uses: actions/setup-node@v6  # Node install + npm packages ka cache
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm                 # CACHING: npm packages come from the cache next time
+          cache: npm
           cache-dependency-path: app/package-lock.json
 
       - name: Install packages
-        run: npm ci                  # OUR OWN SHELL COMMAND
+        run: npm ci                  # APNI SHELL COMMAND: lock file ke mutabiq packages
 
       - name: Syntax check
-        run: npm run check
+        run: npm run check           # server.js mein syntax ghalti to nahi?
 
   # -------------------------------------------------------------------------
-  # JOB 2: test (integration tests with a real MySQL and Mailpit)
+  # JOB 2: test. Asli MySQL aur Mailpit ke saath integration tests.
   # -------------------------------------------------------------------------
   test:
     name: Integration tests
     runs-on: ubuntu-latest
 
-    # SERVICE CONTAINERS: GitHub starts the MySQL and Mailpit containers for
-    # this job, and removes them when the job finishes.
+    # SERVICE CONTAINERS: GitHub is job ke liye MySQL aur Mailpit khud chalata hai,
+    # aur job khatam hone par hata deta hai.
     services:
       mysql:
         image: mysql:8.4
@@ -86,8 +86,8 @@ jobs:
           - 1025:1025                # SMTP
           - 8025:8025                # web page + API
 
-    # The app reaches MySQL and Mailpit with these settings.
-    # These are dummy test passwords only, not real secrets.
+    # App in settings se MySQL aur Mailpit tak pohanchti hai.
+    # Yeh sirf CI ke dummy passwords hain, asli secrets nahi.
     env:
       DB_HOST: 127.0.0.1
       DB_PORT: 3306
@@ -103,21 +103,21 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6    # code laao
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v6  # Node + npm cache
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: app/package-lock.json
 
-      - run: npm ci
+      - run: npm ci                  # packages install
 
       - name: Create the database table (init.sql)
-        run: mysql -h 127.0.0.1 -P 3306 -u demo -pdemo demo < ../mysql/init.sql
+        run: mysql -h 127.0.0.1 -P 3306 -u demo -pdemo demo < ../mysql/init.sql   # messages table banao
 
       - name: Start the app in the background
-        run: |
+        run: |                       # app chalao aur /health ka intezar karo
           node server.js > app.log 2>&1 &
           for i in $(seq 1 30); do
             curl -sf http://localhost:3000/health && exit 0
@@ -126,29 +126,28 @@ jobs:
           echo "App did not start:"; cat app.log; exit 1
 
       - name: Run tests
-        run: npm test
+        run: npm test                # 5 integration tests
 
       - name: App logs (helpful when something fails)
-        if: always()                 # run even if the tests fail
+        if: always()                 # test fail ho tab bhi chalo
         run: cat app.log
 
-      # ARTIFACT: test report, downloadable from the run page
       - name: Upload test report
-        if: always()
+        if: always()                 # ARTIFACT: test report run ke page par download ke liye
         uses: actions/upload-artifact@v6
         with:
           name: test-results
           path: app/test-results.xml
 
   # -------------------------------------------------------------------------
-  # JOB 3: build (does the Docker image build?). Runs AFTER check + test.
+  # JOB 3: build. Docker image ban rahi hai ya nahi (kahin push nahi hoti).
   # -------------------------------------------------------------------------
   build:
     name: Docker image build
-    needs: [check, test]             # SEQUENCE: run only if both passed
+    needs: [check, test]             # SEQUENCE: check aur test dono pass hon tabhi chalo
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6    # code laao
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -157,43 +156,53 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: ./app
-          push: false
+          push: false                # sirf build, registry par nahi bhejte
           tags: ${{ env.IMAGE_NAME }}:${{ github.sha }}
-          cache-from: type=gha       # CACHING: Docker layers from the GitHub cache
+          cache-from: type=gha       # CACHING: Docker layers GitHub ke cache se
           cache-to: type=gha,mode=max
 
   # -------------------------------------------------------------------------
-  # JOB 4: deploy-staging (CD). Only on push or manual run, NOT on PRs.
+  # JOB 4: deploy-codespace (CD). App ko Codespace par chalao.
+  # Sirf main par push ya manual run par. develop aur PR par deploy NAHI.
+  # SELF-HOSTED RUNNER: yeh job GitHub par nahi, Codespace ke andar chalti hai.
   # -------------------------------------------------------------------------
-  deploy-staging:
-    name: Deploy to staging (Docker Hub)
-    needs: build
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-
-    # ENVIRONMENT: GitHub Settings > Environments > "staging".
-    # Has its own secrets/variables and, optionally, "required reviewers" (approval).
-    environment: staging
-
+  deploy-codespace:
+    name: Deploy to Codespace
+    needs: build                     # build pass ho tabhi deploy
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: [self-hosted, codespace]   # sirf "codespace" label wala runner
+    environment: staging             # sirf optional approval ke liye, koi secret nahi
+    defaults:
+      run:
+        working-directory: /workspaces/devops-demo   # Codespace mein project ka folder
     steps:
-      - uses: actions/checkout@v6
+      - name: Check that .env exists
+        run: |                       # .env na ho to app chal nahi sakti, saaf error do
+          if [ ! -f .env ]; then
+            echo "ERROR: /workspaces/devops-demo/.env nahi mili. .env.example copy kar ke .env banayein."
+            exit 1
+          fi
 
-      - uses: docker/setup-buildx-action@v4
+      - name: Get the latest code from main
+        # Codespace ka code bilkul main jaisa kar do.
+        # .env .gitignore mein hai (git usay track nahi karta), is liye reset --hard
+        # usay nahi chhoota; woh mehfooz rehti hai.
+        run: |
+          git fetch origin main
+          git reset --hard origin/main
 
-      # SECRETS and VARIABLES: passwords never go in a file; they live safely in GitHub.
-      - name: Docker Hub login
-        uses: docker/login-action@v4
-        with:
-          username: ${{ vars.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Build and start the app
+        run: docker compose up -d --build   # nayi image banao aur containers chalao
 
-      - name: Build + push image
-        uses: docker/build-push-action@v7
-        with:
-          context: ./app
-          push: true
-          tags: |
-            ${{ vars.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:staging
-            ${{ vars.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
-          cache-from: type=gha       # the build job's layers are reused here
-          cache-to: type=gha,mode=max
+      - name: Health check (30 seconds)
+        run: |                       # app 30 second mein theek na ho to logs dikha kar fail
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:3000/health && exit 0
+            sleep 1
+          done
+          echo "App is not healthy. App logs:"
+          docker compose logs app
+          exit 1
+
+      - name: Show containers
+        run: docker compose ps       # teeno services ka status

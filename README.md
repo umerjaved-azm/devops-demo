@@ -9,7 +9,7 @@ A small app with two pages:
 
 | Service | Image | Where it comes from | Port (host:container) |
 | --- | --- | --- | --- |
-| `app` | `<DOCKERHUB_USER>/docker-demo-app` | **Built** from `app/Dockerfile` | `3000:3000` |
+| `app` | `docker-demo-app:local` | **Built** from `app/Dockerfile` | `3000:3000` |
 | `mysql` | `mysql:8.4` | **Pulled** from Docker Hub | `127.0.0.1:3307:3306` |
 | `mailpit` | `axllent/mailpit` | **Pulled** from Docker Hub | `8050:8025` (web page) |
 
@@ -35,8 +35,7 @@ docker-demo/
 ### Step 0: Preparation
 
 1. Install Docker Desktop and make sure it is running.
-2. Create a free account on [hub.docker.com](https://hub.docker.com).
-3. In the project folder, copy `.env.example` to `.env` and set `DOCKERHUB_USER` to your Docker Hub username.
+2. In the project folder, copy `.env.example` to `.env` and set the passwords.
 
 ```bash
 cp .env.example .env        # Windows PowerShell: copy .env.example .env
@@ -83,20 +82,6 @@ docker compose logs -f app        # "App running on port 3000" (Ctrl+C to exit)
 5. (Optional) HeidiSQL/DBeaver: host `127.0.0.1`, port `3307`, user/password from `.env` → `messages` table
 
 **Volume test:** run `docker compose down`, then `docker compose up -d` → the messages are still there (the data lives in the `mysql-data` volume). `docker compose down -v` deletes everything.
-
-### Step 5: Push the image to Docker Hub
-
-```bash
-docker login                       # Docker Hub username + password/token
-docker compose build app           # image name: <DOCKERHUB_USER>/docker-demo-app:1.0.0
-docker compose push app
-```
-
-The `docker-demo-app` repository will appear on Docker Hub. On any computer:
-
-```bash
-docker pull <DOCKERHUB_USER>/docker-demo-app:1.0.0
-```
 
 ---
 
