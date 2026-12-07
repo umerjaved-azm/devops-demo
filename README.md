@@ -24,6 +24,7 @@ docker-demo/
     ├── Dockerfile        # recipe for the app image
     ├── .dockerignore     # files to keep out of the image
     ├── package.json / package-lock.json
+    ├── eslint.config.js  # lint rules (ESLint recommended)
     ├── server.js         # Express API
     └── public/           # React pages (index.html, app.js)
 ```
@@ -84,6 +85,16 @@ docker compose logs -f app        # "App running on port 3000" (Ctrl+C to exit)
 **Volume test:** run `docker compose down`, then `docker compose up -d` → the messages are still there (the data lives in the `mysql-data` volume). `docker compose down -v` deletes everything.
 
 ---
+
+## Code checks (in `app/`)
+
+```bash
+npm ci              # install packages, including dev tools like ESLint
+npm run check       # syntax check: can Node parse server.js?
+npm run lint        # lint (ESLint): unused variables, undefined names, common mistakes
+```
+
+The syntax check only catches code that can't be parsed. Lint also catches code that parses but is probably a bug, e.g. `console.log(mesage)` (typo) → `'mesage' is not defined`. Both run in the pipeline's `Code check` job.
 
 ## Useful commands
 

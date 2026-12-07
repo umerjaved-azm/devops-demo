@@ -8,10 +8,19 @@ check ──┐
 test  ──┘
 ```
 
-- **check:** quick code check (syntax)
+- **check:** quick code checks: syntax check + lint (ESLint)
 - **test:** 5 integration tests against a real MySQL + Mailpit
 - **build:** checks that the Docker image builds (no push)
 - **deploy-codespace:** deploys the app to the GitHub Codespace (only on push to `main` or a manual run on `main`). No Docker Hub or other image registry is used.
+
+### Syntax check vs lint
+
+| Step | Command | What it catches |
+| --- | --- | --- |
+| Syntax check | `npm run check` (`node --check server.js`) | Code that can't even be parsed: missing brackets, typos in keywords. Only `server.js`. |
+| Lint | `npm run lint` (`eslint .`) | Code that parses but is probably wrong: unused variables, undefined names (e.g. a typo like `mesage`), unreachable code. All JS files. |
+
+Example: `console.log(mesage)` passes the syntax check but fails lint with `'mesage' is not defined`. Without lint, this bug would only show up when that line runs. Lint uses only ESLint's recommended rules (config: `app/eslint.config.js`). ESLint is a dev dependency, so it is **not** in the Docker image (`npm ci --omit=dev`).
 
 ---
 
@@ -150,3 +159,4 @@ In the `test` job, `mysql:8.4` and `axllent/mailpit` are listed under `services:
 3. **Merge → CD:** merge the PR into `develop` → the pipeline runs, but no deploy (only `main` deploys). Then open a PR from `develop` to `main` and merge it → push event on `main` → all four jobs → `deploy-codespace` (click Approve if approval is set) → refresh the Codespace URL and the change is live.
 4. **Artifacts and cache:** download `test-results` from the run page. Show the cache restore in the "Set up Node" step's log.
 5. **Manual run:** Actions > CI/CD > Run workflow > branch `main` (a manual run deploys only from `main`).
+6. **Lint failure:** in `app/server.js` add an unused variable (e.g. `const unused = 1;`), push → the **Lint** step in `Code check` is red, `build` is skipped. The log shows `'unused' is assigned a value but never used  no-unused-vars`. Remove the line, push → green.
