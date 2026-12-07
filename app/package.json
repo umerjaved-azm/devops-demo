@@ -7,11 +7,17 @@
     "start": "node server.js",
     "check": "node --check server.js",
     "migrate": "node migrate.js",
-    "test": "node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results.xml \"test/**/*.test.js\""
+    "test": "node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results.xml \"test/**/*.test.js\"",
+    "lint": "eslint ."
   },
   "dependencies": {
     "express": "^4.21.2",
     "mysql2": "^3.11.5",
     "nodemailer": "^6.9.16"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0"
   }
 }

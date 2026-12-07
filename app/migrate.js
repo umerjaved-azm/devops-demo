@@ -32,7 +32,7 @@ async function connectWithRetry() {
       return await mysql.createConnection(dbConfig);
     } catch (err) {
       if (attempt === WAIT_SECONDS) {
-        throw new Error(`Database not reachable after ${WAIT_SECONDS} seconds: ${err.message}`);
+        throw new Error(`Database not reachable after ${WAIT_SECONDS} seconds: ${err.message}`, { cause: err });
       }
       console.log(`Waiting for the database (${attempt}/${WAIT_SECONDS}): ${err.code || err.message}`);
       await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -66,7 +66,7 @@ async function main() {
       try {
         await db.query(sql);
       } catch (err) {
-        throw new Error(`Migration ${file} failed: ${err.message}`);
+        throw new Error(`Migration ${file} failed: ${err.message}`, { cause: err });
       }
       await db.query('INSERT INTO schema_migrations (filename) VALUES (?)', [file]);
       console.log(`applied          ${file}`);

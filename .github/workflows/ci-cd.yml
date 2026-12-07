@@ -56,6 +56,9 @@ jobs:
       - name: Syntax check
         run: npm run check           # server.js mein syntax ghalti to nahi?
 
+      - name: Lint
+        run: npm run lint            # ESLint: unused variables, undefined names, common mistakes
+
   # -------------------------------------------------------------------------
   # JOB 2: test. Asli MySQL aur Mailpit ke saath integration tests.
   # -------------------------------------------------------------------------

@@ -23,6 +23,7 @@ docker-demo/
     ├── Dockerfile        # recipe for the app image
     ├── .dockerignore     # files to keep out of the image
     ├── package.json / package-lock.json
+    ├── eslint.config.js  # lint rules (ESLint recommended)
     ├── server.js         # Express API
     ├── migrate.js        # runs the database migrations (npm run migrate)
     ├── migrations/       # numbered .sql files: 001_..., 002_..., ...
@@ -104,6 +105,16 @@ A **migration** is a small, numbered SQL file that changes the database one step
 **Careful with MySQL:** `CREATE TABLE`, `ALTER TABLE` and `CREATE INDEX` commit automatically, so a transaction **cannot roll them back**. Keep each migration small (one change per file) and take a backup before running migrations in production.
 
 **Rollback:** don't undo or edit an old migration. Write a new "fix" migration (e.g. `005_drop_phone_column.sql`) that moves the database forward to the state you want.
+
+## Code checks (in `app/`)
+
+```bash
+npm ci              # install packages, including dev tools like ESLint
+npm run check       # syntax check: can Node parse server.js?
+npm run lint        # lint (ESLint): unused variables, undefined names, common mistakes
+```
+
+The syntax check only catches code that can't be parsed. Lint also catches code that parses but is probably a bug, e.g. `console.log(mesage)` (typo) → `'mesage' is not defined`. Both run in the pipeline's `Code check` job.
 
 ## Useful commands
 
