@@ -101,6 +101,16 @@ deploy-codespace:
 
 In the `test` job, `mysql:8.4` and `axllent/mailpit` are listed under `services:`. GitHub starts these containers before the job begins, waits for the healthcheck (`mysqladmin ping`) to pass, and removes them when the job ends. Just like `docker compose`, but inside CI. The tests save a message in this **real** database and check the email through Mailpit's API.
 
+### Database migrations
+
+The tables are created by **migrations** (`app/migrations/*.sql`, applied by `npm run migrate`), not by an init script. Details and rules: README, "Database migrations".
+
+- **`test` job:** the "Run migrations" step runs on the empty service-container MySQL, **before** the app starts.
+- **`deploy-codespace` job:** build the app image → start MySQL and Mailpit (wait until healthy) → **Run database migrations** (`docker compose run --rm app npm run migrate`) → start the app → health check.
+- **Why before the app:** the new code needs the new schema. If a migration fails, the job stops and the old app keeps running.
+- In the log, each file shows `applied` (ran now) or `already applied` (ran in an earlier deploy). A new `004_...sql` file shows up as the only `applied` line.
+- MySQL can't roll back `ALTER`/`CREATE TABLE` in a transaction: keep migrations small, back up before production, and fix mistakes with a **new** migration instead of editing an old one.
+
 ## 10. Caching and artifacts
 
 - **npm cache:** `cache: npm` in `setup-node`. The first run downloads the packages, later runs use the cache. Look for "Cache restored" in the log.

@@ -9,8 +9,7 @@ services:
       MYSQL_USER: ${DB_USER}
       MYSQL_PASSWORD: ${DB_PASSWORD}
     volumes:
-      - mysql-data:/var/lib/mysql                              # named volume: data is kept
-      - ./mysql/init.sql:/docker-entrypoint-initdb.d/init.sql  # bind mount: create the table on first start
+      - mysql-data:/var/lib/mysql   # named volume: data is kept (tables come from app/migrations)
     ports:
       - "127.0.0.1:3307:3306"   # only from your own computer (for HeidiSQL/DBeaver)
     healthcheck:

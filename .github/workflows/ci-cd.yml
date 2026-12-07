@@ -113,8 +113,8 @@ jobs:
 
       - run: npm ci                  # packages install
 
-      - name: Create the database table (init.sql)
-        run: mysql -h 127.0.0.1 -P 3306 -u demo -pdemo demo < ../mysql/init.sql   # messages table banao
+      - name: Run migrations
+        run: npm run migrate         # create/update the tables (app/migrations) BEFORE the app starts
 
       - name: Start the app in the background
         run: |                       # app chalao aur /health ka intezar karo
@@ -191,8 +191,19 @@ jobs:
           git fetch origin main
           git reset --hard origin/main
 
-      - name: Build and start the app
-        run: docker compose up -d --build   # nayi image banao aur containers chalao
+      - name: Build the app image
+        run: docker compose build app       # build the new image first, nothing is restarted yet
+
+      - name: Start MySQL and Mailpit
+        run: docker compose up -d --wait mysql mailpit   # --wait: block until mysql is healthy
+
+      - name: Run database migrations
+        # One-off container from the NEW image: applies pending migrations, then is removed.
+        # If a migration fails, the job stops here and the old app keeps running.
+        run: docker compose run --rm app npm run migrate
+
+      - name: Start the app
+        run: docker compose up -d app       # (re)create the app container with the new image
 
       - name: Health check (30 seconds)
         run: |                       # app 30 second mein theek na ho to logs dikha kar fail
