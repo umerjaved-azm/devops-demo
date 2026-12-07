@@ -11,7 +11,9 @@ services:
     volumes:
       - mysql-data:/var/lib/mysql   # named volume: data is kept (tables come from app/migrations)
     ports:
-      - "127.0.0.1:3307:3306"   # only from your own computer (for HeidiSQL/DBeaver)
+      # DB_PORT (from .env, or GitHub Variables on the server) = the port on YOUR computer,
+      # only from 127.0.0.1 (for HeidiSQL/DBeaver). 3306 = MySQL's own port inside the container.
+      - "127.0.0.1:${DB_PORT:?DB_PORT is not set (add it to .env)}:3306"
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}"]
       interval: 5s
@@ -32,7 +34,7 @@ services:
     environment:
       PORT: 3000
       DB_HOST: mysql        # service name = address on the network
-      DB_PORT: 3306         # the internal port, not 3307
+      DB_PORT: 3306         # inside the compose network: always MySQL's own port, NOT ${DB_PORT}
       DB_NAME: ${DB_NAME}
       DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}

@@ -72,14 +72,16 @@ jobs:
       mysql:
         image: mysql:8.4
         env:
-          MYSQL_ROOT_PASSWORD: root
-          MYSQL_DATABASE: demo
-          MYSQL_USER: demo
-          MYSQL_PASSWORD: demo
+          MYSQL_ROOT_PASSWORD: ${{ secrets.MYSQL_ROOT_PASSWORD }}   # passwords: GitHub Secrets
+          MYSQL_DATABASE: ${{ vars.DB_NAME }}                       # name/user/port: GitHub Variables
+          MYSQL_USER: ${{ vars.DB_USER }}
+          MYSQL_PASSWORD: ${{ secrets.DB_PASSWORD }}
         ports:
-          - 3306:3306
+          - ${{ vars.DB_PORT }}:3306   # runner port (Variable) -> MySQL's own port inside the container
+        # ping needs no password: it succeeds once the server answers (even "access denied").
+        # 127.0.0.1 = TCP, so the temporary server MySQL runs during setup doesn't count as ready.
         options: >-
-          --health-cmd="mysqladmin ping -h localhost -uroot -proot"
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
           --health-interval=5s
           --health-timeout=5s
           --health-retries=20
@@ -90,13 +92,13 @@ jobs:
           - 8025:8025                # web page + API
 
     # App in settings se MySQL aur Mailpit tak pohanchti hai.
-    # Yeh sirf CI ke dummy passwords hain, asli secrets nahi.
+    # Password: GitHub Secrets. Naam, user, port: GitHub Variables. YAML mein koi value nahi.
     env:
       DB_HOST: 127.0.0.1
-      DB_PORT: 3306
-      DB_NAME: demo
-      DB_USER: demo
-      DB_PASSWORD: demo
+      DB_PORT: ${{ vars.DB_PORT }}
+      DB_NAME: ${{ vars.DB_NAME }}
+      DB_USER: ${{ vars.DB_USER }}
+      DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
       SMTP_HOST: 127.0.0.1
       SMTP_PORT: 1025
       APP_URL: http://localhost:3000
@@ -216,22 +218,33 @@ jobs:
     needs: build                     # build pass ho tabhi deploy
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: self-hosted             # repo ka self-hosted runner (Codespace ke andar)
-    environment: staging             # sirf optional approval ke liye, koi secret nahi
+    environment: staging             # optional approval + deploy history
+    # Settings for docker compose, from GitHub Secrets / Variables.
+    # Shell variables win over a .env file, so the server never uses passwords from .env.
+    env:
+      MYSQL_ROOT_PASSWORD: ${{ secrets.MYSQL_ROOT_PASSWORD }}
+      DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+      DB_NAME: ${{ vars.DB_NAME }}     # not secret: GitHub Variables
+      DB_USER: ${{ vars.DB_USER }}
+      DB_PORT: ${{ vars.DB_PORT }}     # MySQL's port on the server (127.0.0.1 only); the app itself uses 3306 inside compose
     defaults:
       run:
         working-directory: /workspaces/devops-demo   # Codespace mein project ka folder
     steps:
-      - name: Check that .env exists
-        run: |                       # .env na ho to app chal nahi sakti, saaf error do
-          if [ ! -f .env ]; then
-            echo "ERROR: /workspaces/devops-demo/.env nahi mili. .env.example copy kar ke .env banayein."
+      - name: Check that the secrets and variables are set
+        run: |                       # stop before touching anything if a setting is missing
+          if [ -z "$DB_PASSWORD" ] || [ -z "$MYSQL_ROOT_PASSWORD" ]; then
+            echo "ERROR: GitHub secrets DB_PASSWORD and MYSQL_ROOT_PASSWORD must be set (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+          if [ -z "$DB_NAME" ] || [ -z "$DB_USER" ] || [ -z "$DB_PORT" ]; then
+            echo "ERROR: GitHub variables DB_NAME, DB_USER and DB_PORT must be set (Settings > Secrets and variables > Actions > Variables)."
             exit 1
           fi
 
       - name: Get the latest code from main
         # Codespace ka code bilkul main jaisa kar do.
-        # .env .gitignore mein hai (git usay track nahi karta), is liye reset --hard
-        # usay nahi chhoota; woh mehfooz rehti hai.
+        # .env (agar ho) .gitignore mein hai, is liye reset --hard usay nahi chhoota.
         run: |
           git fetch origin main
           git reset --hard origin/main

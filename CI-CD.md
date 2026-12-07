@@ -117,8 +117,10 @@ on:
 
 - **Secret** (`secrets.NAME`): confidential, shown as `***` in logs, and nobody can view it after it is set.
 - **Variable** (`vars.NAME`): a non-confidential setting, visible in plain text.
-- Passwords are **never** written in the YAML file. The `demo/demo` passwords in the `test` job are only for CI's dummy database.
-- Secrets used: `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (for `publish-image`) and `SLACK_WEBHOOK_URL` (for `notify-slack`). The deploy job needs none: it runs inside the Codespace, and the real passwords stay in the Codespace's `.env` file (never committed).
+- Passwords are **never** written in the YAML file, not even CI's test database password.
+- Secrets used: `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (for `publish-image`), `SLACK_WEBHOOK_URL` (for `notify-slack`), and `DB_PASSWORD` + `MYSQL_ROOT_PASSWORD` (for `test` and `deploy-codespace`).
+- Variables used: `DB_NAME`, `DB_USER` (for `test` and `deploy-codespace`) and `DB_PORT` (MySQL's port outside its container, for `test` and `deploy-codespace`; `docker-compose.yaml` uses it too). They are variables, not secrets: a secret is masked as `***` everywhere in the logs (a secret `demo` would also hide part of `docker-demo-app`), and `ports:` doesn't accept secrets.
+- **On the server**, the deploy job puts the passwords in its `env:`; `docker compose` uses shell variables before the `.env` file, so the server's passwords come from GitHub Secrets. **Locally** there are no GitHub Secrets: `docker compose` reads `.env`.
 
 ## 8. Environments (`staging`)
 
@@ -163,7 +165,7 @@ The tables are created by **migrations** (`app/migrations/*.sql`, applied by `np
 
 ## One-time setup (on GitHub)
 
-1. **Codespace:** open a Codespace on the repo. The project is in `/workspaces/devops-demo`. Create `.env` there (`cp .env.example .env`) and set the passwords. Never commit it.
+1. **Codespace:** open a Codespace on the repo. The project is in `/workspaces/devops-demo`. The deploy gets the passwords from GitHub Secrets (step 7), so no `.env` is needed there. Keep one only if you run `docker compose` by hand in the Codespace, and never commit it.
 2. **Self-hosted runner in the Codespace:** repo > Settings > Actions > Runners > **New self-hosted runner** > Linux, x64. Run the commands GitHub shows in the Codespace terminal. Press Enter for all `./config.sh` questions. Start it in the background:
    ```bash
    nohup ./run.sh > runner.log 2>&1 &
@@ -177,6 +179,7 @@ The tables are created by **migrations** (`app/migrations/*.sql`, applied by `np
    ```
 5. Add branch protection (section 11) on `main`.
 6. **Docker Hub secrets** (for `publish-image`): hub.docker.com > Account settings > Personal access tokens > **Generate** (Read & Write). Then repo > Settings > Secrets and variables > Actions > **New repository secret**: `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`. Repository secrets, not `staging` environment secrets: this job has no `environment`.
+7. **Database secrets** (for `test` and `deploy-codespace`): repo > Settings > Secrets and variables > Actions > **New repository secret**: `DB_PASSWORD` and `MYSQL_ROOT_PASSWORD`. They must be **repository** secrets, because the `test` job has no `environment`. If the Codespace's MySQL already has data, use **the same values** as its current `.env` (MySQL sets the password only on an empty volume). Then the **Variables** tab > **New repository variable**: `DB_NAME`, `DB_USER` (same values as the Codespace's current `.env`) and `DB_PORT` (e.g. `3306`; used by the `test` job and by `docker-compose.yaml` on the server). All three are required.
 
 ---
 
