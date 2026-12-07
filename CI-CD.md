@@ -4,14 +4,38 @@ Pipeline file: [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml)
 
 ```text
 check ──┐
-        ├──> build ──> deploy-codespace
-test  ──┘
+        ├──> build ──> deploy-codespace   (push to main)
+test  ──┤
+        └──> publish-image                (push to develop)
 ```
 
 - **check:** quick code checks: syntax check + lint (ESLint)
 - **test:** 5 integration tests against a real MySQL + Mailpit
 - **build:** checks that the Docker image builds (no push)
-- **deploy-codespace:** deploys the app to the GitHub Codespace (only on push to `main` or a manual run on `main`). No Docker Hub or other image registry is used.
+- **publish-image:** pushes the app image to Docker Hub (only on a push to `develop`, never on a PR)
+- **deploy-codespace:** deploys the app to the GitHub Codespace (only on push to `main` or a manual run on `main`). It builds the image inside the Codespace and does not use Docker Hub.
+
+### Docker Hub image (`develop`)
+
+Every push to `develop` (after `check` and `test` pass) pushes the image `<user>/devops-demo-app` with two tags:
+
+| Tag | Meaning |
+| --- | --- |
+| `develop` | Always the **latest** `develop` build. It moves to the new image on every push. |
+| `develop-<sha>` | Fixed tag for **one commit** (short commit id, e.g. `develop-29e40e6`). It never changes. |
+
+```bash
+docker pull <user>/devops-demo-app:develop
+```
+
+**Rollback:** find the last good commit (`git log --oneline` or the tag list on Docker Hub), then run that fixed tag instead of `develop`, with the same settings as the current app container (`DB_HOST`, `DB_PASSWORD`, `SMTP_HOST`, ...). Only the tag changes:
+
+```bash
+docker pull <user>/devops-demo-app:develop-<old sha>
+docker run -d -p 3000:3000 -e DB_HOST=... -e DB_PASSWORD=... <user>/devops-demo-app:develop-<old sha>
+```
+
+**Required GitHub secrets** (repo > Settings > Secrets and variables > Actions > **Repository secrets**): `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (a Docker Hub access token with Read & Write, not your password). Never write their values in a file. Because the username is a secret, the log shows the image name as `***/devops-demo-app`.
 
 ### Syntax check vs lint
 
@@ -93,7 +117,7 @@ on:
 - **Secret** (`secrets.NAME`): confidential, shown as `***` in logs, and nobody can view it after it is set.
 - **Variable** (`vars.NAME`): a non-confidential setting, visible in plain text.
 - Passwords are **never** written in the YAML file. The `demo/demo` passwords in the `test` job are only for CI's dummy database.
-- This pipeline needs **no secrets**: the deploy job runs inside the Codespace, and the real passwords stay in the Codespace's `.env` file (never committed).
+- The only secrets are `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`, for the `publish-image` job. The deploy job needs none: it runs inside the Codespace, and the real passwords stay in the Codespace's `.env` file (never committed).
 
 ## 8. Environments (`staging`)
 
@@ -151,6 +175,7 @@ The tables are created by **migrations** (`app/migrations/*.sql`, applied by `np
    git push -u origin develop
    ```
 5. Add branch protection (section 11) on `main`.
+6. **Docker Hub secrets** (for `publish-image`): hub.docker.com > Account settings > Personal access tokens > **Generate** (Read & Write). Then repo > Settings > Secrets and variables > Actions > **New repository secret**: `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`. Repository secrets, not `staging` environment secrets: this job has no `environment`.
 
 ---
 

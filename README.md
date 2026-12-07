@@ -116,6 +116,16 @@ npm run lint        # lint (ESLint): unused variables, undefined names, common m
 
 The syntax check only catches code that can't be parsed. Lint also catches code that parses but is probably a bug, e.g. `console.log(mesage)` (typo) → `'mesage' is not defined`. Both run in the pipeline's `Code check` job.
 
+## Docker Hub image (from `develop`)
+
+Every push to `develop` publishes the app image to Docker Hub with two tags: `develop` (always the latest build) and `develop-<sha>` (one fixed commit, used for rollback).
+
+```bash
+docker pull <user>/devops-demo-app:develop
+```
+
+The pipeline needs two GitHub secrets: `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`. Details and rollback: [CI-CD.md](CI-CD.md), "Docker Hub image".
+
 ## Useful commands
 
 | Command | Purpose |

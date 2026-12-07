@@ -165,6 +165,48 @@ jobs:
           cache-to: type=gha,mode=max
 
   # -------------------------------------------------------------------------
+  # publish-image: push the app image to Docker Hub.
+  # Only on a push to develop; never on pull requests.
+  # -------------------------------------------------------------------------
+  publish-image:
+    name: Publish image to Docker Hub
+    needs: [check, test]             # publish only if checks and tests pass
+    if: github.ref == 'refs/heads/develop' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read                 # only needs to read the repo code
+    steps:
+      - uses: actions/checkout@v6    # get the code
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4   # builder that supports the gha cache
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v4          # credentials come from GitHub Secrets only
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Image tags and labels
+        id: meta
+        uses: docker/metadata-action@v6       # :develop (moving) + :develop-<short sha> (fixed)
+        with:
+          images: ${{ secrets.DOCKERHUB_USERNAME }}/devops-demo-app
+          tags: |
+            type=raw,value=develop
+            type=sha,prefix=develop-
+
+      - name: Build and push image
+        uses: docker/build-push-action@v7     # build from app/ and push both tags
+        with:
+          context: ./app
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha                # reuse layers from earlier builds
+          cache-to: type=gha,mode=max
+
+  # -------------------------------------------------------------------------
   # JOB 4: deploy-codespace (CD). App ko Codespace par chalao.
   # Sirf main par push ya manual run par. develop aur PR par deploy NAHI.
   # SELF-HOSTED RUNNER: yeh job GitHub par nahi, Codespace ke andar chalti hai.
