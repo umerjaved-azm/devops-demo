@@ -1,0 +1,52 @@
+services:
+
+  # 1. Database: Docker Hub se DOWNLOAD hone wali image
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${DB_NAME}
+      MYSQL_USER: ${DB_USER}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - mysql-data:/var/lib/mysql                              # named volume: data mehfooz
+      - ./mysql/init.sql:/docker-entrypoint-initdb.d/init.sql  # bind mount: pehli dafa table banao
+    ports:
+      - "127.0.0.1:3307:3306"   # sirf apne computer se (HeidiSQL/DBeaver ke liye)
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # 2. Mailpit: test emails pakarne wala, yeh bhi DOWNLOAD hone wali image
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "8050:8025"   # Mailpit ka web page (emails dekhne ke liye)
+      # 1025 (SMTP) bahar nahi khola: sirf app container network par istemal karta hai
+
+  # 3. Hamari app: Dockerfile se BUILD hone wali image
+  app:
+    build: ./app
+    image: ${DOCKERHUB_USER}/docker-demo-app:${APP_VERSION}
+    environment:
+      PORT: 3000
+      DB_HOST: mysql        # service ka naam = network par address
+      DB_PORT: 3306         # andar wala port, 3307 nahi
+      DB_NAME: ${DB_NAME}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      MAIL_FROM: demo@example.com
+    ports:
+      - "3000:3000"
+    depends_on:
+      mysql:
+        condition: service_healthy   # pehle MySQL tayyar ho, phir app
+      mailpit:
+        condition: service_started
+
+volumes:
+  mysql-data:

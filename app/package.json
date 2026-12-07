@@ -1,0 +1,14 @@
+{
+  "name": "docker-demo-app",
+  "version": "1.0.0",
+  "description": "Chhoti Node + React app: MySQL mein messages save karti hai aur Mailpit par email bhejti hai",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "mysql2": "^3.11.5",
+    "nodemailer": "^6.9.16"
+  }
+}
