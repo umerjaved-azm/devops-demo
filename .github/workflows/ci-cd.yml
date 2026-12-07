@@ -170,7 +170,7 @@ jobs:
     name: Deploy to Codespace
     needs: build                     # build pass ho tabhi deploy
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    runs-on: [self-hosted, codespace]   # sirf "codespace" label wala runner
+    runs-on: self-hosted             # repo ka self-hosted runner (Codespace ke andar)
     environment: staging             # sirf optional approval ke liye, koi secret nahi
     defaults:
       run:

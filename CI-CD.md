@@ -65,7 +65,7 @@ on:
 - `runs-on: ubuntu-latest` = **GitHub-hosted** runner: a clean Ubuntu machine from GitHub, new for every job, discarded afterwards.
 - Other OSes: `windows-latest`, `macos-latest`, or a pinned version such as `ubuntu-24.04`.
 - **Self-hosted** runner: connect your own server to GitHub (`runs-on: self-hosted`). When: deploying inside a company network, special hardware, or to reduce cost.
-- This project uses **both**: `check`, `test` and `build` run on `ubuntu-latest`; `deploy-codespace` runs on a self-hosted runner inside the Codespace (`runs-on: [self-hosted, codespace]`).
+- This project uses **both**: `check`, `test` and `build` run on `ubuntu-latest`; `deploy-codespace` runs on a self-hosted runner inside the Codespace (`runs-on: self-hosted`).
 
 ## 6. Marketplace actions vs your own shell commands
 
@@ -120,7 +120,7 @@ In the `test` job, `mysql:8.4` and `axllent/mailpit` are listed under `services:
 ## One-time setup (on GitHub)
 
 1. **Codespace:** open a Codespace on the repo. The project is in `/workspaces/devops-demo`. Create `.env` there (`cp .env.example .env`) and set the passwords. Never commit it.
-2. **Self-hosted runner in the Codespace:** repo > Settings > Actions > Runners > **New self-hosted runner** > Linux, x64. Run the commands GitHub shows in the Codespace terminal. When `./config.sh` asks for labels, enter `codespace`. Start it in the background:
+2. **Self-hosted runner in the Codespace:** repo > Settings > Actions > Runners > **New self-hosted runner** > Linux, x64. Run the commands GitHub shows in the Codespace terminal. Press Enter for all `./config.sh` questions. Start it in the background:
    ```bash
    nohup ./run.sh > runner.log 2>&1 &
    ```
