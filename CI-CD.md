@@ -4,7 +4,7 @@ Pipeline file: [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml)
 
 ```text
 check ──┐
-        ├──> build ──> deploy-codespace   (push to main)
+        ├──> build ──> deploy-codespace ──> notify-slack   (push to main)
 test  ──┤
         └──> publish-image                (push to develop)
 ```
@@ -14,6 +14,7 @@ test  ──┤
 - **build:** checks that the Docker image builds (no push)
 - **publish-image:** pushes the app image to Docker Hub (only on a push to `develop`, never on a PR)
 - **deploy-codespace:** deploys the app to the GitHub Codespace (only on push to `main` or a manual run on `main`). It builds the image inside the Codespace and does not use Docker Hub.
+- **notify-slack:** after every `main` run, posts the result to Slack, whatever happened (`if: always()`): green = deployed, red = deploy failed or an earlier job failed, grey = cancelled, yellow = skipped. The message lists each job's result, the commit and a link to the run. Needs the `SLACK_WEBHOOK_URL` secret; without it the job only prints a warning.
 
 ### Docker Hub image (`develop`)
 
@@ -117,7 +118,7 @@ on:
 - **Secret** (`secrets.NAME`): confidential, shown as `***` in logs, and nobody can view it after it is set.
 - **Variable** (`vars.NAME`): a non-confidential setting, visible in plain text.
 - Passwords are **never** written in the YAML file. The `demo/demo` passwords in the `test` job are only for CI's dummy database.
-- The only secrets are `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`, for the `publish-image` job. The deploy job needs none: it runs inside the Codespace, and the real passwords stay in the Codespace's `.env` file (never committed).
+- Secrets used: `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (for `publish-image`) and `SLACK_WEBHOOK_URL` (for `notify-slack`). The deploy job needs none: it runs inside the Codespace, and the real passwords stay in the Codespace's `.env` file (never committed).
 
 ## 8. Environments (`staging`)
 
