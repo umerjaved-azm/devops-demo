@@ -14,8 +14,7 @@ test  ──┤
 - **build:** checks that the Docker image builds (no push)
 - **publish-image:** pushes the app image to Docker Hub (only on a push to `develop`, never on a PR)
 - **deploy-codespace:** deploys the app to the GitHub Codespace (only on push to `main` or a manual run on `main`). It builds the image inside the Codespace and does not use Docker Hub.
-- **notify-slack:** after every `main` run, posts the result to Slack, whatever happened (`if: always()`): green = deployed, red = deploy failed or an earlier job failed, grey = cancelled, yellow = skipped. The message lists each job's result, the commit and a link to the run. Needs the `SLACK_WEBHOOK_URL` secret; without it the job only prints a warning.
-- **deploy-watchdog:** a stopped self-hosted runner doesn't fail the deploy job; the job waits in the queue (up to 24 hours), so `notify-slack` stays silent. The watchdog runs next to the deploy on a GitHub runner, checks the deploy job's status every 20 seconds, and if it is still `queued` after 5 minutes it sends a red "Deploy stuck: no runner" alert. The deploy is not cancelled: start the runner and it continues, then `notify-slack` sends the final result.
+- **notify-slack:** after every `main` run, posts the result to Slack, whatever happened (`if: always()`): green = deployed, red = deploy failed or an earlier job failed, grey = cancelled, yellow = skipped. The message lists each job's result, the commit and a link to the run. Needs the `SLACK_WEBHOOK_URL` secret; without it the job only prints a warning. The Slack code is in a separate file, [`.github/workflows/slack-notify.yml`](.github/workflows/slack-notify.yml) (a **reusable workflow**, `on: workflow_call`); `ci-cd.yml` only calls it and passes each job's result. If the self-hosted runner is stopped, the deploy job waits in the queue (up to 24 hours), so the message only arrives once that job finishes or is cancelled.
 
 ### Docker Hub image (`develop`)
 
@@ -118,8 +117,10 @@ on:
 
 - **Secret** (`secrets.NAME`): confidential, shown as `***` in logs, and nobody can view it after it is set.
 - **Variable** (`vars.NAME`): a non-confidential setting, visible in plain text.
-- Passwords are **never** written in the YAML file. The `demo/demo` passwords in the `test` job are only for CI's dummy database.
-- Secrets used: `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (for `publish-image`) and `SLACK_WEBHOOK_URL` (for `notify-slack`). The deploy job needs none: it runs inside the Codespace, and the real passwords stay in the Codespace's `.env` file (never committed).
+- Passwords are **never** written in the YAML file, not even CI's test database password.
+- Secrets used: `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (for `publish-image`), `SLACK_WEBHOOK_URL` (for `notify-slack`), and `DB_PASSWORD` + `MYSQL_ROOT_PASSWORD` (for `test` and `deploy-codespace`).
+- Variables used: `DB_NAME`, `DB_USER` (for `test` and `deploy-codespace`) and `DB_PORT` (MySQL's port outside its container, for `test` and `deploy-codespace`; `docker-compose.yaml` uses it too). They are variables, not secrets: a secret is masked as `***` everywhere in the logs (a secret `demo` would also hide part of `docker-demo-app`), and `ports:` doesn't accept secrets.
+- **On the server**, the deploy job puts the passwords in its `env:`; `docker compose` uses shell variables before the `.env` file, so the server's passwords come from GitHub Secrets. **Locally** there are no GitHub Secrets: `docker compose` reads `.env`.
 
 ## 8. Environments (`staging`)
 
@@ -164,7 +165,7 @@ The tables are created by **migrations** (`app/migrations/*.sql`, applied by `np
 
 ## One-time setup (on GitHub)
 
-1. **Codespace:** open a Codespace on the repo. The project is in `/workspaces/devops-demo`. Create `.env` there (`cp .env.example .env`) and set the passwords. Never commit it.
+1. **Codespace:** open a Codespace on the repo. The project is in `/workspaces/devops-demo`. The deploy gets the passwords from GitHub Secrets (step 7), so no `.env` is needed there. Keep one only if you run `docker compose` by hand in the Codespace, and never commit it.
 2. **Self-hosted runner in the Codespace:** repo > Settings > Actions > Runners > **New self-hosted runner** > Linux, x64. Run the commands GitHub shows in the Codespace terminal. Press Enter for all `./config.sh` questions. Start it in the background:
    ```bash
    nohup ./run.sh > runner.log 2>&1 &
@@ -178,6 +179,7 @@ The tables are created by **migrations** (`app/migrations/*.sql`, applied by `np
    ```
 5. Add branch protection (section 11) on `main`.
 6. **Docker Hub secrets** (for `publish-image`): hub.docker.com > Account settings > Personal access tokens > **Generate** (Read & Write). Then repo > Settings > Secrets and variables > Actions > **New repository secret**: `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`. Repository secrets, not `staging` environment secrets: this job has no `environment`.
+7. **Database secrets** (for `test` and `deploy-codespace`): repo > Settings > Secrets and variables > Actions > **New repository secret**: `DB_PASSWORD` and `MYSQL_ROOT_PASSWORD`. They must be **repository** secrets, because the `test` job has no `environment`. If the Codespace's MySQL already has data, use **the same values** as its current `.env` (MySQL sets the password only on an empty volume). Then the **Variables** tab > **New repository variable**: `DB_NAME`, `DB_USER` (same values as the Codespace's current `.env`) and `DB_PORT` (e.g. `3306`; used by the `test` job and by `docker-compose.yaml` on the server). All three are required.
 
 ---
 
@@ -197,5 +199,3 @@ The tables are created by **migrations** (`app/migrations/*.sql`, applied by `np
 4. **Artifacts and cache:** download `test-results` from the run page. Show the cache restore in the "Set up Node" step's log.
 5. **Manual run:** Actions > CI/CD > Run workflow > branch `main` (a manual run deploys only from `main`).
 6. **Lint failure:** in `app/server.js` add an unused variable (e.g. `const unused = 1;`), push → the **Lint** step in `Code check` is red, `build` is skipped. The log shows `'unused' is assigned a value but never used  no-unused-vars`. Remove the line, push → green.
-7. **Slack: deploy failure:** Actions > CI/CD > Run workflow > branch `main` > tick **simulate_deploy_failure** > Run. The deploy job fails in its first step (before it touches the code or containers, so the running app is not affected) → Slack shows a red "Deploy failed".
-8. **Slack: runner offline:** in the Codespace stop the runner (`pkill -f Runner.Listener`), then Actions > Run workflow > `main`. After about 5 minutes Slack shows a red "Deploy stuck: no runner". Start the runner again (`cd ~/actions-runner && nohup ./run.sh > runner.log 2>&1 &`) → the deploy runs and Slack shows a green "Deployed to Codespace".

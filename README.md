@@ -10,7 +10,7 @@ A small app with two pages:
 | Service | Image | Where it comes from | Port (host:container) |
 | --- | --- | --- | --- |
 | `app` | `docker-demo-app:local` | **Built** from `app/Dockerfile` | `3000:3000` |
-| `mysql` | `mysql:8.4` | **Pulled** from Docker Hub | `127.0.0.1:3307:3306` |
+| `mysql` | `mysql:8.4` | **Pulled** from Docker Hub | `127.0.0.1:${DB_PORT}:3306` (`DB_PORT` from `.env`, e.g. `3307`) |
 | `mailpit` | `axllent/mailpit` | **Pulled** from Docker Hub | `8050:8025` (web page) |
 
 ## Folder structure
@@ -19,6 +19,10 @@ A small app with two pages:
 docker-demo/
 ├── docker-compose.yaml   # blueprint of the whole app (3 services)
 ├── .env.example          # sample settings (copy it to create .env)
+├── CI-CD.md              # pipeline guide (concepts + demo script)
+├── .github/workflows/
+│   ├── ci-cd.yml         # the pipeline: check, test, build, publish, deploy
+│   └── slack-notify.yml  # Slack message, called by ci-cd.yml
 └── app/
     ├── Dockerfile        # recipe for the app image
     ├── .dockerignore     # files to keep out of the image
@@ -84,7 +88,7 @@ docker compose logs -f app        # "App running on port 3000" (Ctrl+C to exit)
 2. `http://localhost:3000` → fill in the form and submit → green success message
 3. `http://localhost:3000/messages` → your message appears in the list
 4. `http://localhost:8050` → your email in Mailpit
-5. (Optional) HeidiSQL/DBeaver: host `127.0.0.1`, port `3307`, user/password from `.env` → `messages` table
+5. (Optional) HeidiSQL/DBeaver: host `127.0.0.1`, port = `DB_PORT` from `.env` (e.g. `3307`), user/password from `.env` → `messages` table
 
 **Volume test:** run `docker compose down`, then `docker compose up -d` → the messages are still there (the data lives in the `mysql-data` volume). `docker compose down -v` deletes everything.
 
@@ -116,15 +120,142 @@ npm run lint        # lint (ESLint): unused variables, undefined names, common m
 
 The syntax check only catches code that can't be parsed. Lint also catches code that parses but is probably a bug, e.g. `console.log(mesage)` (typo) → `'mesage' is not defined`. Both run in the pipeline's `Code check` job.
 
-## Docker Hub image (from `develop`)
+## CI/CD pipeline
 
-Every push to `develop` publishes the app image to Docker Hub with two tags: `develop` (always the latest build) and `develop-<sha>` (one fixed commit, used for rollback).
+File: [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml). Full guide: [CI-CD.md](CI-CD.md).
+
+```text
+check ──┐
+        ├──> build ──> deploy-codespace ──> notify-slack   (push to main)
+test  ──┤
+        └──> publish-image                                 (push to develop)
+```
+
+| Job | What it does |
+| --- | --- |
+| `check` | `npm run check` (syntax) + `npm run lint` (ESLint) |
+| `test` | Runs the migrations on a fresh MySQL, starts the app, runs the 5 integration tests (with Mailpit) |
+| `build` | Builds the Docker image (no push) |
+| `publish-image` | Pushes the image to Docker Hub |
+| `deploy-codespace` | Deploys to the GitHub Codespace (see "Deploy") |
+| `notify-slack` | Posts the result to Slack (code in `slack-notify.yml`) |
+
+**What runs when:**
+
+| Event | Jobs |
+| --- | --- |
+| Pull request to `main` or `develop` | `check`, `test`, `build` (never deploys or publishes) |
+| Push to `develop` | `check`, `test`, `build`, `publish-image` |
+| Push to `main`, or Actions > CI/CD > **Run workflow** on `main` | `check`, `test`, `build`, `deploy-codespace`, `notify-slack` |
+| Push to `feature/...` | nothing (open a PR to run the checks) |
+
+If `check` or `test` fails, the later jobs are skipped, so broken code is never published or deployed.
+
+**Docker Hub image:** every push to `develop` publishes `<user>/devops-demo-app` with two tags: `develop` (always the latest build) and `develop-<sha>` (one fixed commit, never changes).
 
 ```bash
 docker pull <user>/devops-demo-app:develop
 ```
 
-The pipeline needs two GitHub secrets: `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`. Details and rollback: [CI-CD.md](CI-CD.md), "Docker Hub image".
+**GitHub secrets** (repo > Settings > Secrets and variables > Actions > Repository secrets; names only, never write the values in a file):
+
+| Secret | Used by |
+| --- | --- |
+| `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` | `publish-image` (token = Docker Hub access token, not the password) |
+| `SLACK_WEBHOOK_URL` | `notify-slack` (missing = only a warning) |
+| `DB_PASSWORD`, `MYSQL_ROOT_PASSWORD` | `test` (CI database) and `deploy-codespace` (the server) |
+
+**GitHub Variables** (same page, **Variables** tab; not secret, so they stay readable in the logs):
+
+| Variable | Used by | Example |
+| --- | --- | --- |
+| `DB_NAME` | `test` (CI MySQL + app) and `deploy-codespace` | `demo` |
+| `DB_USER` | `test` (CI MySQL + app) and `deploy-codespace` | `demo` |
+| `DB_PORT` | MySQL's port outside its container: on the CI runner (`test`) and on the server, `127.0.0.1` only (`deploy-codespace`) | `3306` |
+
+Why not secrets? A secret's value is hidden as `***` everywhere in the logs, so a secret `DB_NAME=demo` would also turn `docker-demo-app` into `docker-***-app`. And GitHub doesn't allow secrets in `ports:`. The app container itself always talks to MySQL on `3306` inside the compose network; `DB_PORT` is only the port outside.
+
+**Where the passwords come from:**
+
+| Where | Source |
+| --- | --- |
+| Your computer | `.env` (copied from `.env.example`, never committed) |
+| CI (`test` job) | GitHub Secrets |
+| Server (`deploy-codespace`) | GitHub Secrets. The deploy job sets them as environment variables, and `docker compose` uses those **before** any `.env` file. |
+
+No password is written in the workflow files.
+
+> **First time on an existing server:** MySQL creates its user and password only once, when its volume is empty. The `DB_PASSWORD` and `MYSQL_ROOT_PASSWORD` secrets must therefore have **the same values** as the Codespace's current `.env`. Otherwise the app can't log in to the existing database. (Changing them later means changing the password inside MySQL too, or `docker compose down -v`, which deletes the data.)
+
+## Deploy (to the GitHub Codespace)
+
+**How code reaches the live app:**
+
+```text
+feature/... ──PR──> develop ──PR──> main ──> deploy-codespace
+```
+
+1. Work on a `feature/...` branch, open a PR to `develop`. `check`, `test` and `build` must be green, then merge.
+2. Open a PR from `develop` to `main` and merge it. Choose **Create a merge commit** (not "Squash"), otherwise the next `develop` → `main` merge gets conflicts.
+3. The push to `main` starts the pipeline. After `check`, `test` and `build` pass, `deploy-codespace` runs **inside the Codespace** on the self-hosted runner.
+
+**What the deploy job does** (in `/workspaces/devops-demo`):
+
+1. Checks that the `DB_PASSWORD` / `MYSQL_ROOT_PASSWORD` secrets and the `DB_NAME` / `DB_USER` variables are set (otherwise it stops before changing anything).
+2. `git fetch origin main` + `git reset --hard origin/main`: the Codespace's code becomes exactly `main`.
+3. `docker compose build app`: builds the new image (the running app is not touched yet).
+4. `docker compose up -d --wait mysql mailpit`: starts the database and waits until it is healthy.
+5. `docker compose run --rm app npm run migrate`: applies new migrations. If this fails, the deploy stops and **the old app keeps running**.
+6. `docker compose up -d app`: replaces the app container with the new image.
+7. Health check: `/health` must answer within 30 seconds, otherwise the job fails and prints the app logs.
+8. `notify-slack` posts the result: green = deployed, red = failed, grey = cancelled, yellow = skipped.
+
+**Before a deploy, the runner must be running** in the Codespace. After every Codespace restart:
+
+```bash
+cd ~/actions-runner && nohup ./run.sh > runner.log 2>&1 &
+```
+
+If the runner is stopped, the deploy job waits in the queue ("Waiting for a runner", up to 24 hours) and the Slack message only arrives after that job finishes or is cancelled.
+
+## Rollback
+
+Something broke after a deploy. Choose one:
+
+**1. Revert the commit (recommended).** It is recorded in git and the pipeline deploys it like any other change:
+
+```bash
+git checkout main
+git pull
+git log --oneline              # find the commit that broke it
+git revert <bad sha>           # new commit that undoes it (a merge commit needs: git revert -m 1 <sha>)
+git push origin main           # pipeline runs → deploy-codespace deploys the old code
+```
+
+If `main` is protected, do the revert on a branch and open a PR to `main`. Then also bring the revert into `develop`.
+
+**2. Quick fix in the Codespace (emergency only).** Runs the last good commit right away, without the pipeline. Outside the pipeline there are no GitHub Secrets, so `docker compose` needs the passwords from a `.env` in `/workspaces/devops-demo` (same values as the secrets) or exported in the terminal:
+
+```bash
+cd /workspaces/devops-demo
+git log --oneline origin/main  # find the last good commit
+git reset --hard <good sha>    # .env is not tracked, so it is kept
+docker compose build app       # passwords: from .env, or export DB_PASSWORD=... first
+docker compose up -d app
+curl -s http://localhost:3000/health
+```
+
+This is temporary: the next deploy resets the Codespace to `main` again. Do option 1 as well.
+
+**3. Docker Hub image (from `develop`).** Every `develop` build keeps its own fixed tag, so an older build can be run again:
+
+```bash
+docker pull <user>/devops-demo-app:develop-<good sha>
+```
+
+Run it with the same settings (`DB_HOST`, `DB_PASSWORD`, `SMTP_HOST`, ...) as the current app container. Details: [CI-CD.md](CI-CD.md), "Docker Hub image".
+
+**The database is not rolled back.** Going back to old code does not undo a migration that already ran. If a migration caused the problem, write a new migration that fixes it (see "Database migrations"). Old code must still work with the newer tables.
 
 ## Useful commands
 
@@ -141,6 +272,7 @@ The pipeline needs two GitHub secrets: `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN
 
 ## Common issues
 
-- **"port is already allocated"**: something else is using 3000, 3307 or 8050. In `docker-compose.yaml`, change the host-side (left) number, e.g. `"3001:3000"`.
+- **"port is already allocated"**: something else is using 3000, `DB_PORT` or 8050. For MySQL, change `DB_PORT` in `.env`. For the others, change the host-side (left) number in `docker-compose.yaml`, e.g. `"3001:3000"`.
+- **"required variable DB_PORT is missing a value"**: your `.env` is older than `.env.example`. Add `DB_PORT=3307` to `.env`.
 - **Changed `.env` but the MySQL password didn't change**: the MySQL user and password are only created the first time (on an empty volume). Run `docker compose down -v` and start again with the Step 3 commands, including the migrations (this deletes the data).
 - **Page opens but is blank**: React is loaded from a CDN (esm.sh), so the browser needs internet access.
