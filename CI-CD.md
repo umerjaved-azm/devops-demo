@@ -15,6 +15,7 @@ test  ──┤
 - **publish-image:** pushes the app image to Docker Hub (only on a push to `develop`, never on a PR)
 - **deploy-codespace:** deploys the app to the GitHub Codespace (only on push to `main` or a manual run on `main`). It builds the image inside the Codespace and does not use Docker Hub.
 - **notify-slack:** after every `main` run, posts the result to Slack, whatever happened (`if: always()`): green = deployed, red = deploy failed or an earlier job failed, grey = cancelled, yellow = skipped. The message lists each job's result, the commit and a link to the run. Needs the `SLACK_WEBHOOK_URL` secret; without it the job only prints a warning.
+- **deploy-watchdog:** a stopped self-hosted runner doesn't fail the deploy job; the job waits in the queue (up to 24 hours), so `notify-slack` stays silent. The watchdog runs next to the deploy on a GitHub runner, checks the deploy job's status every 20 seconds, and if it is still `queued` after 5 minutes it sends a red "Deploy stuck: no runner" alert. The deploy is not cancelled: start the runner and it continues, then `notify-slack` sends the final result.
 
 ### Docker Hub image (`develop`)
 
@@ -196,3 +197,5 @@ The tables are created by **migrations** (`app/migrations/*.sql`, applied by `np
 4. **Artifacts and cache:** download `test-results` from the run page. Show the cache restore in the "Set up Node" step's log.
 5. **Manual run:** Actions > CI/CD > Run workflow > branch `main` (a manual run deploys only from `main`).
 6. **Lint failure:** in `app/server.js` add an unused variable (e.g. `const unused = 1;`), push → the **Lint** step in `Code check` is red, `build` is skipped. The log shows `'unused' is assigned a value but never used  no-unused-vars`. Remove the line, push → green.
+7. **Slack: deploy failure:** Actions > CI/CD > Run workflow > branch `main` > tick **simulate_deploy_failure** > Run. The deploy job fails in its first step (before it touches the code or containers, so the running app is not affected) → Slack shows a red "Deploy failed".
+8. **Slack: runner offline:** in the Codespace stop the runner (`pkill -f Runner.Listener`), then Actions > Run workflow > `main`. After about 5 minutes Slack shows a red "Deploy stuck: no runner". Start the runner again (`cd ~/actions-runner && nohup ./run.sh > runner.log 2>&1 &`) → the deploy runs and Slack shows a green "Deployed to Codespace".
