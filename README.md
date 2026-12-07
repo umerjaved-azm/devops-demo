@@ -19,12 +19,14 @@ A small app with two pages:
 docker-demo/
 ├── docker-compose.yaml   # blueprint of the whole app (3 services)
 ├── .env.example          # sample settings (copy it to create .env)
-├── mysql/init.sql        # creates the table on first start
 └── app/
     ├── Dockerfile        # recipe for the app image
     ├── .dockerignore     # files to keep out of the image
     ├── package.json / package-lock.json
+    ├── eslint.config.js  # lint rules (ESLint recommended)
     ├── server.js         # Express API
+    ├── migrate.js        # runs the database migrations (npm run migrate)
+    ├── migrations/       # numbered .sql files: 001_..., 002_..., ...
     └── public/           # React pages (index.html, app.js)
 ```
 
@@ -68,7 +70,10 @@ cd ..
 ### Step 3: App + MySQL + Mailpit together with Docker Compose
 
 ```bash
-docker compose up -d --build
+docker compose build app                       # build the app image
+docker compose up -d --wait mysql mailpit      # start the database, wait until it is healthy
+docker compose run --rm app npm run migrate    # create the tables (see "Database migrations")
+docker compose up -d app                       # start the app
 docker compose ps                 # all three "running", mysql "healthy"
 docker compose logs -f app        # "App running on port 3000" (Ctrl+C to exit)
 ```
@@ -85,11 +90,48 @@ docker compose logs -f app        # "App running on port 3000" (Ctrl+C to exit)
 
 ---
 
+## Database migrations
+
+A **migration** is a small, numbered SQL file that changes the database one step at a time (create a table, add a column, add an index). The files live in `app/migrations/` and `npm run migrate` (`app/migrate.js`) applies them:
+
+- It keeps a list of what already ran in the `schema_migrations` table.
+- It runs the `.sql` files in name order and **only the ones not in that list**, so running it twice is safe (everything shows `already applied`).
+- If a migration fails, it prints the error and exits with code 1, so the pipeline stops.
+
+**Adding a change:** create the next file, e.g. `app/migrations/004_add_phone_column.sql`, and push. **Never edit a file that has already run**: databases that already applied it will not run it again, so the change would never reach them.
+
+**Why before the app?** In the deploy, migrations run after MySQL is up and **before** the new app starts. The new code expects the new columns/tables; if the migration fails, the deploy stops and the old app keeps running.
+
+**Careful with MySQL:** `CREATE TABLE`, `ALTER TABLE` and `CREATE INDEX` commit automatically, so a transaction **cannot roll them back**. Keep each migration small (one change per file) and take a backup before running migrations in production.
+
+**Rollback:** don't undo or edit an old migration. Write a new "fix" migration (e.g. `005_drop_phone_column.sql`) that moves the database forward to the state you want.
+
+## Code checks (in `app/`)
+
+```bash
+npm ci              # install packages, including dev tools like ESLint
+npm run check       # syntax check: can Node parse server.js?
+npm run lint        # lint (ESLint): unused variables, undefined names, common mistakes
+```
+
+The syntax check only catches code that can't be parsed. Lint also catches code that parses but is probably a bug, e.g. `console.log(mesage)` (typo) → `'mesage' is not defined`. Both run in the pipeline's `Code check` job.
+
+## Docker Hub image (from `develop`)
+
+Every push to `develop` publishes the app image to Docker Hub with two tags: `develop` (always the latest build) and `develop-<sha>` (one fixed commit, used for rollback).
+
+```bash
+docker pull <user>/devops-demo-app:develop
+```
+
+The pipeline needs two GitHub secrets: `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`. Details and rollback: [CI-CD.md](CI-CD.md), "Docker Hub image".
+
 ## Useful commands
 
 | Command | Purpose |
 | --- | --- |
-| `docker compose up -d --build` | Build and start everything |
+| `docker compose up -d --build` | Build and start everything (run the migrations first on a new database) |
+| `docker compose run --rm app npm run migrate` | Apply pending database migrations |
 | `docker compose ps` | Status |
 | `docker compose logs -f app` | App logs |
 | `docker compose exec app sh` | Shell inside the app container (alpine has `sh`, not `bash`) |
@@ -100,5 +142,5 @@ docker compose logs -f app        # "App running on port 3000" (Ctrl+C to exit)
 ## Common issues
 
 - **"port is already allocated"**: something else is using 3000, 3307 or 8050. In `docker-compose.yaml`, change the host-side (left) number, e.g. `"3001:3000"`.
-- **Changed `.env` but the MySQL password didn't change**: the MySQL user and password are only created the first time (on an empty volume). Run `docker compose down -v` and start again (this deletes the data).
+- **Changed `.env` but the MySQL password didn't change**: the MySQL user and password are only created the first time (on an empty volume). Run `docker compose down -v` and start again with the Step 3 commands, including the migrations (this deletes the data).
 - **Page opens but is blank**: React is loaded from a CDN (esm.sh), so the browser needs internet access.

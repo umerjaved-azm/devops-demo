@@ -4,14 +4,48 @@ Pipeline file: [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml)
 
 ```text
 check ──┐
-        ├──> build ──> deploy-codespace
-test  ──┘
+        ├──> build ──> deploy-codespace ──> notify-slack   (push to main)
+test  ──┤
+        └──> publish-image                (push to develop)
 ```
 
-- **check:** quick code check (syntax)
+- **check:** quick code checks: syntax check + lint (ESLint)
 - **test:** 5 integration tests against a real MySQL + Mailpit
 - **build:** checks that the Docker image builds (no push)
-- **deploy-codespace:** deploys the app to the GitHub Codespace (only on push to `main` or a manual run on `main`). No Docker Hub or other image registry is used.
+- **publish-image:** pushes the app image to Docker Hub (only on a push to `develop`, never on a PR)
+- **deploy-codespace:** deploys the app to the GitHub Codespace (only on push to `main` or a manual run on `main`). It builds the image inside the Codespace and does not use Docker Hub.
+- **notify-slack:** after every `main` run, posts the result to Slack, whatever happened (`if: always()`): green = deployed, red = deploy failed or an earlier job failed, grey = cancelled, yellow = skipped. The message lists each job's result, the commit and a link to the run. Needs the `SLACK_WEBHOOK_URL` secret; without it the job only prints a warning.
+
+### Docker Hub image (`develop`)
+
+Every push to `develop` (after `check` and `test` pass) pushes the image `<user>/devops-demo-app` with two tags:
+
+| Tag | Meaning |
+| --- | --- |
+| `develop` | Always the **latest** `develop` build. It moves to the new image on every push. |
+| `develop-<sha>` | Fixed tag for **one commit** (short commit id, e.g. `develop-29e40e6`). It never changes. |
+
+```bash
+docker pull <user>/devops-demo-app:develop
+```
+
+**Rollback:** find the last good commit (`git log --oneline` or the tag list on Docker Hub), then run that fixed tag instead of `develop`, with the same settings as the current app container (`DB_HOST`, `DB_PASSWORD`, `SMTP_HOST`, ...). Only the tag changes:
+
+```bash
+docker pull <user>/devops-demo-app:develop-<old sha>
+docker run -d -p 3000:3000 -e DB_HOST=... -e DB_PASSWORD=... <user>/devops-demo-app:develop-<old sha>
+```
+
+**Required GitHub secrets** (repo > Settings > Secrets and variables > Actions > **Repository secrets**): `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (a Docker Hub access token with Read & Write, not your password). Never write their values in a file. Because the username is a secret, the log shows the image name as `***/devops-demo-app`.
+
+### Syntax check vs lint
+
+| Step | Command | What it catches |
+| --- | --- | --- |
+| Syntax check | `npm run check` (`node --check server.js`) | Code that can't even be parsed: missing brackets, typos in keywords. Only `server.js`. |
+| Lint | `npm run lint` (`eslint .`) | Code that parses but is probably wrong: unused variables, undefined names (e.g. a typo like `mesage`), unreachable code. All JS files. |
+
+Example: `console.log(mesage)` passes the syntax check but fails lint with `'mesage' is not defined`. Without lint, this bug would only show up when that line runs. Lint uses only ESLint's recommended rules (config: `app/eslint.config.js`). ESLint is a dev dependency, so it is **not** in the Docker image (`npm ci --omit=dev`).
 
 ---
 
@@ -84,7 +118,7 @@ on:
 - **Secret** (`secrets.NAME`): confidential, shown as `***` in logs, and nobody can view it after it is set.
 - **Variable** (`vars.NAME`): a non-confidential setting, visible in plain text.
 - Passwords are **never** written in the YAML file. The `demo/demo` passwords in the `test` job are only for CI's dummy database.
-- This pipeline needs **no secrets**: the deploy job runs inside the Codespace, and the real passwords stay in the Codespace's `.env` file (never committed).
+- Secrets used: `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (for `publish-image`) and `SLACK_WEBHOOK_URL` (for `notify-slack`). The deploy job needs none: it runs inside the Codespace, and the real passwords stay in the Codespace's `.env` file (never committed).
 
 ## 8. Environments (`staging`)
 
@@ -100,6 +134,16 @@ deploy-codespace:
 ## 9. Service containers
 
 In the `test` job, `mysql:8.4` and `axllent/mailpit` are listed under `services:`. GitHub starts these containers before the job begins, waits for the healthcheck (`mysqladmin ping`) to pass, and removes them when the job ends. Just like `docker compose`, but inside CI. The tests save a message in this **real** database and check the email through Mailpit's API.
+
+### Database migrations
+
+The tables are created by **migrations** (`app/migrations/*.sql`, applied by `npm run migrate`), not by an init script. Details and rules: README, "Database migrations".
+
+- **`test` job:** the "Run migrations" step runs on the empty service-container MySQL, **before** the app starts.
+- **`deploy-codespace` job:** build the app image → start MySQL and Mailpit (wait until healthy) → **Run database migrations** (`docker compose run --rm app npm run migrate`) → start the app → health check.
+- **Why before the app:** the new code needs the new schema. If a migration fails, the job stops and the old app keeps running.
+- In the log, each file shows `applied` (ran now) or `already applied` (ran in an earlier deploy). A new `004_...sql` file shows up as the only `applied` line.
+- MySQL can't roll back `ALTER`/`CREATE TABLE` in a transaction: keep migrations small, back up before production, and fix mistakes with a **new** migration instead of editing an old one.
 
 ## 10. Caching and artifacts
 
@@ -132,6 +176,7 @@ In the `test` job, `mysql:8.4` and `axllent/mailpit` are listed under `services:
    git push -u origin develop
    ```
 5. Add branch protection (section 11) on `main`.
+6. **Docker Hub secrets** (for `publish-image`): hub.docker.com > Account settings > Personal access tokens > **Generate** (Read & Write). Then repo > Settings > Secrets and variables > Actions > **New repository secret**: `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`. Repository secrets, not `staging` environment secrets: this job has no `environment`.
 
 ---
 
@@ -150,3 +195,4 @@ In the `test` job, `mysql:8.4` and `axllent/mailpit` are listed under `services:
 3. **Merge → CD:** merge the PR into `develop` → the pipeline runs, but no deploy (only `main` deploys). Then open a PR from `develop` to `main` and merge it → push event on `main` → all four jobs → `deploy-codespace` (click Approve if approval is set) → refresh the Codespace URL and the change is live.
 4. **Artifacts and cache:** download `test-results` from the run page. Show the cache restore in the "Set up Node" step's log.
 5. **Manual run:** Actions > CI/CD > Run workflow > branch `main` (a manual run deploys only from `main`).
+6. **Lint failure:** in `app/server.js` add an unused variable (e.g. `const unused = 1;`), push → the **Lint** step in `Code check` is red, `build` is skipped. The log shows `'unused' is assigned a value but never used  no-unused-vars`. Remove the line, push → green.
